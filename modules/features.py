@@ -145,7 +145,7 @@ _FEATURES.extend(_f(f"dashboard_b2c_{key}", label, "Dashboard B2C sections", def
 
 FEATURES: Dict[str, Feature] = {f.key: f for f in _FEATURES}
 
-_TTL_SECONDS = 30.0
+_TTL_SECONDS = 2.0
 _cache: Dict[int, Tuple[float, Dict[str, bool]]] = {}
 
 

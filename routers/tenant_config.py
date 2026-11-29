@@ -16,7 +16,7 @@ Tenant configuration API: feature entitlements, branding/behaviour settings and 
 import secrets
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -84,13 +84,14 @@ def _tenant_or_404(session: Session, tenant_id: int) -> Tenant:
 
 # ── Current tenant ───────────────────────────────────────────────────────────
 @router.get("/me/features")
-def my_features(session: Session = Depends(get_session)):
+def my_features(response: Response, session: Session = Depends(get_session)):
+    response.headers["Cache-Control"] = "no-store"
     user = _user(session)
     tid = _my_tenant(user)
-    preset, _ = tenant_settings.get_stored(tid) if tid else (None, {})
-    settings = tenant_settings.get_settings(tid)
+    preset, _ = tenant_settings.get_stored(tid, use_cache=False) if tid else (None, {})
+    settings = tenant_settings.get_settings(tid, use_cache=False)
     from modules.sales_access import effective_modules
-    enabled = effective_modules(tid, _role(user))
+    enabled = effective_modules(tid, _role(user), use_cache=False)
     if tid and enabled.get("institute") and not settings.get("lead_statuses"):
         from addons.institute.routes import LEAD_STAGES
         settings = {**settings, "lead_statuses": list(LEAD_STAGES)}
@@ -135,9 +136,11 @@ def get_sales_access(tenant_id: Optional[int] = None, session: Session = Depends
         raise HTTPException(status_code=403, detail="Admins only")
     tid = tenant_id if tenant_id is not None else _my_tenant(user)
     from modules.sales_access import effective_modules
-    return {"catalog": features.catalog(), "entitlements": features.effective_features(tid),
-            "access": effective_modules(tid, "SalesManager"),
-            "overrides": tenant_settings.get_setting(tid, "sales_module_access", {}) or {}}
+    raw = tenant_settings.get_setting(tid, "sales_module_access", {}, use_cache=False) or {}
+    clean_overrides = {k: bool(v) for k, v in raw.items() if k in features.FEATURES and k != "teams" and isinstance(v, bool)}
+    return {"catalog": features.catalog(), "entitlements": features.effective_features(tid, use_cache=False),
+            "access": effective_modules(tid, "SalesManager", use_cache=False),
+            "overrides": clean_overrides}
 
 
 @router.put("/tenant/sales-access")
@@ -164,9 +167,11 @@ def get_admissions_access(tenant_id: int, session: Session = Depends(get_session
     _super(session)
     _tenant_or_404(session, tenant_id)
     from modules.sales_access import effective_modules
-    return {"catalog": features.catalog(), "entitlements": features.effective_features(tenant_id),
-            "access": effective_modules(tenant_id, "Admissions"),
-            "overrides": tenant_settings.get_setting(tenant_id, "admissions_module_access", {}) or {}}
+    raw = tenant_settings.get_setting(tenant_id, "admissions_module_access", {}, use_cache=False) or {}
+    clean_overrides = {k: bool(v) for k, v in raw.items() if k in features.FEATURES and k != "teams" and isinstance(v, bool)}
+    return {"catalog": features.catalog(), "entitlements": features.effective_features(tenant_id, use_cache=False),
+            "access": effective_modules(tenant_id, "Admissions", use_cache=False),
+            "overrides": clean_overrides}
 
 
 @router.put("/superadmin/tenants/{tenant_id}/admissions-access")

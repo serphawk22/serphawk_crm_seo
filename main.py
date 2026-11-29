@@ -10512,7 +10512,7 @@ def list_invoices(
     user_id: Optional[int] = None,
     session: Session = Depends(get_session),
 ):
-    _require_roles(session, ["Admin", "SalesManager", "Employee", "Client", "Demo"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Client", "Demo"])
     q = select(Invoice).order_by(Invoice.created_at.desc())
     if client_id:
         q = q.where(Invoice.client_id == client_id)
@@ -12482,9 +12482,9 @@ def reports_summary(
     salesperson_id: Optional[int] = None,
     session: Session = Depends(get_session),
 ):
-    current_user = _require_roles(session, ["Admin", "SalesManager", "Employee", "Demo"])
+    current_user = _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"])
     norm_role = _normalize_role(current_user.role)
-    if norm_role == "Employee":
+    if norm_role in ("Employee", "Sales", "Admissions"):
         salesperson_id = current_user.id
 
     today = datetime.utcnow().date()
@@ -12730,7 +12730,7 @@ def reports_summary(
 
 @app.get("/reports/contacts")
 def reports_contacts(session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "SalesManager", "Employee", "Demo"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"])
     tid = current_tenant_id.get()
     return _compute_contacts_report(session, tid)
 
@@ -19983,7 +19983,7 @@ def _validate_case_values(values: dict) -> None:
 
 
 def _case_for_viewer(session: Session, case_id: int) -> Case:
-    actor = _require_roles(session, ["Admin", "SalesManager", "Employee", "ProjectMember", "Demo"])
+    actor = _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Demo"])
     case = session.get(Case, case_id)
     if not case or (_normalize_role(actor.role) not in {"Admin", "SuperAdmin", "Demo"} and case.assigned_to != actor.id):
         raise HTTPException(status_code=404, detail="Case not found")
@@ -20006,7 +20006,7 @@ def _case_dict(c: Case, session: Session) -> dict:
 
 @app.get("/cases")
 def list_cases(status: Optional[str] = None, priority: Optional[str] = None, client_id: Optional[int] = None, assigned_to: Optional[int] = None, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "SalesManager", "Employee", "ProjectMember", "Demo"])
+    actor = _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Demo"])
     q = select(Case).order_by(Case.created_at.desc())
     if _normalize_role(actor.role) not in {"Admin", "SuperAdmin", "Demo"}:
         q = q.where(Case.assigned_to == actor.id)
@@ -20055,7 +20055,7 @@ def _notify_admins(session, tenant_id, title, message, notif_type="info", link=N
 
 @app.post("/cases")
 def create_case(body: CaseCreateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "SalesManager", "Employee", "ProjectMember", "Demo"])
+    actor = _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Demo"])
     values = body.model_dump()
     _validate_case_values(values)
     if not _is_admin_user(actor):

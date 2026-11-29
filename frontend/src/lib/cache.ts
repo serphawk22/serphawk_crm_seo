@@ -31,6 +31,20 @@ export function cacheSet<T>(url: string, data: T, ttlMs = DEFAULT_TTL_MS): void 
   }
 }
 
+export function cacheClear(): void {
+  try {
+    const prefix = `${CACHE_VERSION}:`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix)) toRemove.push(k);
+    }
+    for (const k of toRemove) localStorage.removeItem(k);
+  } catch {
+    // SSR or storage unavailable
+  }
+}
+
 /**
  * fetchWithCache - fetches from cache first (instant), then refetches in background.
  * @param url - the endpoint URL

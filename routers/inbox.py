@@ -77,7 +77,7 @@ def get_session():
 # Who is asking
 # ─────────────────────────────────────────────────────────────────────────────
 FULL_ACCESS_ROLES = {"Admin", "SuperAdmin", "Demo"}
-SCOPED_ROLES = {"SalesManager", "Employee"}
+SCOPED_ROLES = {"SalesManager", "Sales", "Employee", "Admissions"}
 
 
 @dataclass
