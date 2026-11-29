@@ -2,7 +2,7 @@
 import { useLanguage } from "@/context/LanguageContext";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Crown, DollarSign, ExternalLink, GraduationCap, Image as ImageIcon, Layers, Loader2, MonitorPlay, Palette, Plus, Puzzle, RotateCcw, Save, Search, Sparkles, Target, Upload } from "lucide-react";
+import { Check, Crown, DollarSign, ExternalLink, GraduationCap, Image as ImageIcon, Loader2, MonitorPlay, Palette, Plus, Puzzle, RotateCcw, Save, Search, Sparkles, Upload } from "lucide-react";
 import Drawer from "@/components/Drawer";
 import { dashboardParent } from "@/lib/dashboardEntitlements";
 import SalesAccessSettings from "@/components/SalesAccessSettings";
@@ -296,7 +296,9 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
                 ({
                   agency: "Digital agency CRM",
                   "agency-voice": "Digital agency CRM + AI voice caller",
-                  institute: "Training institute",
+                  sales_instance: "Sales Instance",
+                  administrator_instance: "Administrator Instance",
+                  combined_instance: "Combined (Sales + Admissions)",
                   "design-agency": "Design / marketing agency (Spanish-first)",
                 }[cfg.preset] || cfg.preset)}
             </Badge>
@@ -355,121 +357,6 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
                     }));
                   }}
                 />
-              </div>
-            </div>
-
-            {/* Quick Presets for Instance Selection */}
-            <div className="pt-3 border-t border-indigo-100/80 dark:border-zinc-800/80">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-2">
-                Quick Instance Setup
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "sales_instance")) {
-                      applyPresetDirect("sales_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: false,
-                        dashboard_b2c: false,
-                        leads: true,
-                        contacts: true,
-                        followups: true,
-                        meetings: true,
-                        calls: true,
-                        lead_sources: true,
-                        invoices: true,
-                        proposals: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    !draftFeatures.institute && draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <Target className="w-3.5 h-3.5 text-blue-600" />
-                    Sales Instance Only
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Pure sales CRM: leads, pipelines, salesperson activity, follow-ups & meetings. No admissions department.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "administrator_instance")) {
-                      applyPresetDirect("administrator_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: true,
-                        dashboard_b2c: true,
-                        leads: false,
-                        reports: true,
-                        billing: true,
-                        invoices: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    draftFeatures.institute && !draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <GraduationCap className="w-3.5 h-3.5 text-violet-600" />
-                    Administrator Instance
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Admissions department: students, batches, fee collection follow-up, admission slips and payments.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "combined_instance")) {
-                      applyPresetDirect("combined_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: true,
-                        dashboard_b2c: true,
-                        leads: true,
-                        contacts: true,
-                        clients: true,
-                        followups: true,
-                        meetings: true,
-                        calls: true,
-                        lead_sources: true,
-                        reports: true,
-                        billing: true,
-                        invoices: true,
-                        proposals: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    draftFeatures.institute && draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <Layers className="w-3.5 h-3.5 text-emerald-600" />
-                    Combined (Sales + Admin)
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Full lifecycle: sales rep converts lead to student with advance, and administrator follows up on remaining fees.
-                  </p>
-                </button>
               </div>
             </div>
           </div>

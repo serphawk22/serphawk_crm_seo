@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 // Render the real boundary while navigating from login into the CRM, using
 // the same loaded company context that previously kept the public header visible.
-function mount(company = true) {
+function mount(company = true, formAvailable = true) {
   const states = [], effects = [];
   let cursor = 0, mounted = false, path = '/login';
   const jsx = (type, props) => ({ type, props });
@@ -24,7 +24,7 @@ function mount(company = true) {
     if (name === '@/lib/companyConfig') return { COMPANY_DOMAINS_ENABLED: true };
     return new Proxy({}, { get: (_, key) => String(key) });
   };
-  const brand = { company, brand_name: 'DaPros', primary_color: '#123456', locale: 'en' };
+  const brand = { company, brand_name: 'DaPros', primary_color: '#123456', locale: 'en', lead_form_available: formAvailable };
   const fetch = async () => ({ ok: true, json: async () => brand });
   const document = { documentElement: {} };
   const window = { dispatchEvent() {} };
@@ -32,14 +32,14 @@ function mount(company = true) {
   const code = ts.transpileModule(fs.readFileSync('src/components/CompanyBoundary.tsx', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const module = { exports: {} };
+  const compiled = { exports: {} };
   new Function('module', 'exports', 'require', 'fetch', 'document', 'window', 'CustomEvent', code)(
-    module, module.exports, imports, fetch, document, window, CustomEvent);
+    compiled, compiled.exports, imports, fetch, document, window, CustomEvent);
   return {
     brand,
     render(nextPath = path) {
       path = nextPath; cursor = 0;
-      const tree = module.exports.default({ children: 'page-content' });
+      const tree = compiled.exports.default({ children: 'page-content' });
       mounted = true;
       return tree;
     },
@@ -58,11 +58,18 @@ function find(node, predicate) {
 
 const boundary = mount();
 boundary.render(); await boundary.load();
-for (const path of ['/login', '/signup', '/register', '/forgot-password', '/reset-password', '/p/secret-share']) {
+for (const path of ['/signup', '/register', '/forgot-password', '/reset-password', '/p/secret-share']) {
   const tree = boundary.render(path);
   assert.ok(find(tree, node => node.type === 'header'), path);
   assert.ok(find(tree, node => node.type === 'a' && node.props.href === '/leadformpage'), path);
 }
+assert.equal(find(boundary.render('/login'), node => node.props?.href === '/leadformpage'), undefined);
+const unpublished = mount(true, false);
+unpublished.render(); await unpublished.load();
+const unpublishedPublicPage = unpublished.render('/forgot-password');
+assert.ok(find(unpublishedPublicPage, node => node.type === 'header'));
+assert.equal(find(unpublishedPublicPage, node => node.props?.href === '/leadformpage'), undefined);
+assert.equal(find(unpublished.render('/leadformpage'), node => node.props?.children === 'Open for enquiries'), undefined);
 for (const path of ['/', '/leads', '/leads/1', '/reports', '/teams', '/settings', '/learning', '/teaching', '/superadmin/clients']) {
   const tree = boundary.render(path);
   assert.equal(find(tree, node => node.type === 'header'), undefined, `No public header above the ${path} application shell`);
@@ -78,4 +85,4 @@ assert.ok(find(publicForm, node => node.type === 'span' && node.props.children =
 const platform = mount(false);
 platform.render(); await platform.load();
 assert.equal(find(platform.render('/login'), node => node.type === 'header'), undefined);
-console.log('Company header: public entry pages retain enquiries, CRM routes retain branding without the public banner.');
+console.log('Company header: published forms are linked only on eligible public entry pages.');

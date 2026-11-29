@@ -44,8 +44,13 @@ def admin(session):
     return _my_tenant(user)
 
 
+def website_leads_enabled(tid, *, use_cache=True):
+    modules = features.effective_features(tid, use_cache=use_cache)
+    return modules["leads"] and modules["public_lead_pages"]
+
+
 def enabled(tid):
-    if not all(features.is_enabled(tid, key) for key in ("leads", "public_lead_pages")):
+    if not website_leads_enabled(tid):
         raise HTTPException(403, "Website leads are not enabled")
 
 
