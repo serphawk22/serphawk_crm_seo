@@ -19,7 +19,7 @@ import database
 from database import TenantSettings
 from modules.tts_service import LANGUAGES, VOICE_IDS
 
-_TTL_SECONDS = 30.0
+_TTL_SECONDS = 2.0
 _cache: Dict[int, tuple] = {}
 
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -361,8 +361,8 @@ def get_settings(tenant_id: Optional[int], use_cache: bool = True) -> Dict[str, 
     return merged
 
 
-def get_setting(tenant_id: Optional[int], key: str, fallback: Any = None) -> Any:
-    value = get_settings(tenant_id).get(key)
+def get_setting(tenant_id: Optional[int], key: str, fallback: Any = None, *, use_cache: bool = True) -> Any:
+    value = get_settings(tenant_id, use_cache=use_cache).get(key)
     return fallback if value is None else value
 
 

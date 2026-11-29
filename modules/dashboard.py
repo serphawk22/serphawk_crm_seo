@@ -100,7 +100,11 @@ def operations(session, tenant_id, enabled):
         from modules.sales_access import actor
         person = actor.get()
         ef, sf = [Enrollment.tenant_id == tenant_id], [Student.tenant_id == tenant_id]
-        if person and person[1] not in {"Admin", "SuperAdmin", "Demo"}:
+        if person and person[1] == "Admissions":
+            assigned_ids = select(Student.id).where(Student.tenant_id == tenant_id, Student.admissions_assignee_id == person[0])
+            ef.append(Enrollment.student_id.in_(assigned_ids))
+            sf.append(Student.admissions_assignee_id == person[0])
+        elif person and person[1] not in {"Admin", "SuperAdmin", "Demo"}:
             ef.append(Enrollment.enrolled_by == person[0])
             sf.append(Student.assigned_salesperson_id == person[0])
         enrollments = session.exec(select(Enrollment.course_id, func.count(Enrollment.id),

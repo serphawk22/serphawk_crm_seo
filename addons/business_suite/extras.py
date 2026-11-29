@@ -34,7 +34,7 @@ from modules.tenant_scope import current_tenant_id
 
 router = APIRouter(tags=["Sales extras"])
 
-STAFF = ["Admin", "SalesManager", "Employee", "Demo"]
+STAFF = ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"]
 MANAGERS = ["Admin", "SalesManager"]
 FINAL_STATES = ("Accepted", "Rejected")
 

@@ -110,8 +110,12 @@ export default function OperationsDashboard({
 }) {
   const { user } = useRole();
   const { t, language } = useLanguage();
-  const { settings, hasFeature } = useTenantConfig();
+  const { loaded, settings, hasFeature } = useTenantConfig();
   const show = useDashboardSections(variant);
+  const meetingsEnabled = loaded && hasFeature("meetings");
+  const callsEnabled = loaded && hasFeature("calls");
+  const hasB2B = hasFeature("clients") || hasFeature("invoices") || hasFeature("proposals");
+  const hasB2C = hasFeature("institute");
 
   // 360 View Mode Filter: All Unified, B2B Enterprise, or B2C Direct / Institute
   const [viewMode, setViewMode] = useState<"all" | "b2b" | "b2c">(variant === "dashboard_b2c" ? "b2c" : "all");
@@ -120,27 +124,32 @@ export default function OperationsDashboard({
   const [upgradeError, setUpgradeError] = useState("");
   const [upgrading, setUpgrading] = useState(false);
 
-  // Live 360 data feeds for Meetings and Calls
+  // Live 360 data feeds for Meetings and Calls (fetched only when those modules are enabled)
   const [meetings, setMeetings] = useState<any[]>([]);
   const [calls, setCalls] = useState<any[]>([]);
   const [loading360, setLoading360] = useState(true);
 
   useEffect(() => {
+    if (!loaded) return;
     let alive = true;
     const fetch360Data = async () => {
       try {
         const [meetRes, callRes] = await Promise.allSettled([
-          fetch(`${API_BASE_URL}/meetings`),
-          fetch(`${API_BASE_URL}/calls`)
+          meetingsEnabled ? fetch(`${API_BASE_URL}/meetings`) : Promise.resolve(null),
+          callsEnabled ? fetch(`${API_BASE_URL}/calls`) : Promise.resolve(null),
         ]);
         if (alive) {
-          if (meetRes.status === "fulfilled" && meetRes.value.ok) {
+          if (meetRes.status === "fulfilled" && meetRes.value && meetRes.value.ok) {
             const mData = await meetRes.value.json();
             setMeetings(mData.meetings || []);
+          } else if (!meetingsEnabled) {
+            setMeetings([]);
           }
-          if (callRes.status === "fulfilled" && callRes.value.ok) {
+          if (callRes.status === "fulfilled" && callRes.value && callRes.value.ok) {
             const cData = await callRes.value.json();
             setCalls(cData.calls || []);
+          } else if (!callsEnabled) {
+            setCalls([]);
           }
         }
       } catch (err) {
@@ -151,7 +160,7 @@ export default function OperationsDashboard({
     };
     fetch360Data();
     return () => { alive = false; };
-  }, []);
+  }, [loaded, meetingsEnabled, callsEnabled]);
 
   const data = stats || {};
   const operations = data.operations || {};
@@ -204,36 +213,44 @@ export default function OperationsDashboard({
   const avgLTV = activeCustomerCount > 0 ? Math.round(totalCollected / activeCustomerCount) : 0;
   const collectionRatio = totalContracted > 0 ? Math.min(100, Math.round((totalCollected / totalContracted) * 100)) : 100;
 
-  // Primary 360 KPI cards (Adapts with viewMode)
+  const revenueModule = hasB2C ? "institute" : "invoices";
+  const proposalsModule = hasB2C ? "institute" : "proposals";
+  const clientsModule = hasB2C ? "institute" : "clients";
+
+  // Primary 360 KPI cards (Adapts with viewMode and honors Super Admin section & module switches)
   const kpiCards = [
     {
+      visible: show("revenue", revenueModule),
       title: viewMode === "b2c" ? "Collected Fees" : viewMode === "b2b" ? "Collected Revenue" : "Collected Cashflow",
       value: money(totalCollected),
       subtitle: totalContracted > 0 ? `Booked: ${money(totalContracted)} (${collectionRatio}%)` : "Paid invoices & fees",
       icon: DollarSign,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "bg-emerald-500/10 border-emerald-500/20",
-      href: "/revenue"
+      href: hasFeature("finance_suite") ? "/revenue" : viewMode === "b2c" && hasB2C ? "/enrollments" : "/invoices"
     },
     {
+      visible: show("proposals", proposalsModule),
       title: viewMode === "b2c" ? "Uncollected Fees" : viewMode === "b2b" ? "Active Pipeline" : "Total Pipeline Value",
       value: money(totalPipeline),
       subtitle: viewMode === "b2c" ? `${money(totalReceivables)} outstanding due` : `${leadStages.find(s => s.name === "Proposal Sent" || s.name === "Proposal")?.value || 0} active proposals`,
       icon: TrendingUp,
       color: "text-indigo-600 dark:text-indigo-400",
       bg: "bg-indigo-500/10 border-indigo-500/20",
-      href: viewMode === "b2c" ? "/enrollments" : "/leads"
+      href: viewMode === "b2c" && hasB2C ? "/enrollments" : hasFeature("leads") ? "/leads" : "/proposals"
     },
     {
+      visible: show("clients", clientsModule),
       title: viewMode === "b2c" ? "Students Enrolled" : viewMode === "b2b" ? "B2B Clients" : "Active Accounts & Students",
       value: activeCustomerCount,
       subtitle: viewMode === "b2c" ? `${institute?.activeStudents ?? 0} active in batches` : `${data.active ?? data.total ?? 0} active • ${data.pending ?? 0} onboarding`,
       icon: viewMode === "b2c" ? GraduationCap : Users,
       color: "text-blue-600 dark:text-blue-400",
       bg: "bg-blue-500/10 border-blue-500/20",
-      href: viewMode === "b2c" ? "/students" : "/clients"
+      href: viewMode === "b2c" && hasB2C ? "/students" : "/clients"
     },
     {
+      visible: show("leads", "leads") || show("sales_metrics", "leads"),
       title: "Inquiries & Win Rate",
       value: totalLeadsCount,
       subtitle: `${leadWinRate}% win rate (${wonLeadsCount} won)`,
@@ -243,6 +260,7 @@ export default function OperationsDashboard({
       href: "/leads"
     },
     {
+      visible: hasFeature("meetings"),
       title: "Consultations & Agenda",
       value: meetings.length,
       subtitle: `${meetings.filter(m => m.status === 'Completed').length} completed • ${meetings.filter(m => m.status !== 'Completed').length} upcoming`,
@@ -252,15 +270,16 @@ export default function OperationsDashboard({
       href: "/meetings"
     },
     {
-      title: "Calls & Follow-ups",
-      value: (data.totalCalls || calls.length) + (operations.pendingTasks || 0),
-      subtitle: `${calls.length} calls logged • ${operations.pendingTasks || 0} tasks pending`,
+      visible: show("tasks", "task_sheet") || hasFeature("calls"),
+      title: hasFeature("calls") ? "Calls & Follow-ups" : "Pending Tasks",
+      value: (hasFeature("calls") ? (data.totalCalls || calls.length) : 0) + (show("tasks", "task_sheet") ? (operations.pendingTasks || 0) : 0),
+      subtitle: `${hasFeature("calls") ? `${calls.length} calls logged • ` : ""}${operations.pendingTasks || 0} tasks pending`,
       icon: PhoneCall,
       color: "text-rose-600 dark:text-rose-400",
       bg: "bg-rose-500/10 border-rose-500/20",
-      href: "/calls"
+      href: hasFeature("calls") ? "/calls" : "/task-sheet"
     }
-  ];
+  ].filter(c => c.visible);
 
   const charts = [
     { key: "lead_stages", module: "leads", title: "Lead pipeline stages", data: operations.leadStages, href: "/leads", mode: "b2b" },
@@ -287,6 +306,7 @@ export default function OperationsDashboard({
       )}
 
       {/* ── 1. POST-LOGIN HERO FINANCIAL CURRENCY COCKPIT (THE HUGE CURRENCY BOX) ────────── */}
+      {show("revenue", revenueModule) && (
       <section className="relative overflow-hidden rounded-[26px] border border-slate-800/80 dark:border-white/10 bg-gradient-to-br from-[#0b0f19] via-[#0f172a] to-[#131b2e] text-white p-6 sm:p-8 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.5)]">
         {/* Subtle Ambient Glow Overlays */}
         <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
@@ -309,6 +329,7 @@ export default function OperationsDashboard({
           </div>
 
           {/* Panoramic Mode Switch: 360 Unified | B2B Enterprise | B2C Consumer */}
+          {hasB2B && hasB2C && (
           <div className="flex items-center p-1 rounded-xl bg-slate-900/80 border border-slate-700/80 backdrop-blur-md shadow-inner">
             <button
               type="button"
@@ -344,6 +365,7 @@ export default function OperationsDashboard({
               <GraduationCap className="w-3.5 h-3.5" /> B2C Consumer
             </button>
           </div>
+          )}
         </div>
 
         {/* Main Centerpiece: HUGE COMMANDING CURRENCY METRIC */}
@@ -369,24 +391,30 @@ export default function OperationsDashboard({
 
           {/* Quick Financial Shortcuts inside the Currency Hero */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <Link
-              href="/invoices"
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
-            >
-              <Receipt className="w-3.5 h-3.5 text-emerald-400" /> New Invoice
-            </Link>
-            <Link
-              href="/proposals"
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
-            >
-              <FileText className="w-3.5 h-3.5 text-indigo-400" /> Send Proposal
-            </Link>
-            <Link
-              href="/revenue"
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-black shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
-            >
-              Financial Analytics <ArrowUpRight className="w-3.5 h-3.5" />
-            </Link>
+            {hasFeature("invoices") && (
+              <Link
+                href="/invoices"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
+              >
+                <Receipt className="w-3.5 h-3.5 text-emerald-400" /> New Invoice
+              </Link>
+            )}
+            {hasFeature("proposals") && (
+              <Link
+                href="/proposals"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
+              >
+                <FileText className="w-3.5 h-3.5 text-indigo-400" /> Send Proposal
+              </Link>
+            )}
+            {hasFeature("finance_suite") && (
+              <Link
+                href="/revenue"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-black shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
+              >
+                Financial Analytics <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
           </div>
         </div>
 
@@ -433,8 +461,10 @@ export default function OperationsDashboard({
           </div>
         </div>
       </section>
+      )}
 
       {/* ── 2. QUICK 1-CLICK OPERATIONAL ACTIONS BAR ───────────────────────────── */}
+      {show("quick_links") && (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-gradient-to-r from-blue-600/10 via-indigo-600/10 to-purple-600/10 border border-blue-500/20 px-4 py-3 rounded-2xl backdrop-blur-sm shadow-2xs">
         <div>
           <div className="flex items-center gap-2">
@@ -450,13 +480,15 @@ export default function OperationsDashboard({
 
         {/* 1-Click Fast Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/leads"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-xs transition-all active:scale-95"
-          >
-            <Plus className="w-3.5 h-3.5 text-blue-500" /> New Lead
-          </Link>
-          {viewMode !== "b2c" && (
+          {hasFeature("leads") && (
+            <Link
+              href="/leads"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-xs transition-all active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5 text-blue-500" /> New Lead
+            </Link>
+          )}
+          {viewMode !== "b2c" && hasFeature("clients") && (
             <Link
               href="/clients"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-indigo-500 hover:text-indigo-600 shadow-xs transition-all active:scale-95"
@@ -464,7 +496,7 @@ export default function OperationsDashboard({
               <Plus className="w-3.5 h-3.5 text-indigo-500" /> B2B Client
             </Link>
           )}
-          {(viewMode === "b2c" || viewMode === "all") && (
+          {(viewMode === "b2c" || viewMode === "all") && hasFeature("institute") && (
             <Link
               href="/students"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-emerald-500 hover:text-emerald-600 shadow-xs transition-all active:scale-95"
@@ -472,28 +504,36 @@ export default function OperationsDashboard({
               <Plus className="w-3.5 h-3.5 text-emerald-500" /> Student
             </Link>
           )}
-          <Link
-            href="/meetings?new=true"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-purple-500 hover:text-purple-600 shadow-xs transition-all active:scale-95"
-          >
-            <Calendar className="w-3.5 h-3.5 text-purple-500" /> Schedule Meeting
-          </Link>
-          <Link
-            href="/calls"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-amber-500 hover:text-amber-600 shadow-xs transition-all active:scale-95"
-          >
-            <Phone className="w-3.5 h-3.5 text-amber-500" /> Log Call
-          </Link>
-          <Link
-            href="/followups"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs transition-all active:scale-95 hover:opacity-95"
-          >
-            <CalendarClock className="w-3.5 h-3.5" /> Follow-ups
-          </Link>
+          {hasFeature("meetings") && (
+            <Link
+              href="/meetings?new=true"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-purple-500 hover:text-purple-600 shadow-xs transition-all active:scale-95"
+            >
+              <Calendar className="w-3.5 h-3.5 text-purple-500" /> Schedule Meeting
+            </Link>
+          )}
+          {hasFeature("calls") && (
+            <Link
+              href="/calls"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-amber-500 hover:text-amber-600 shadow-xs transition-all active:scale-95"
+            >
+              <Phone className="w-3.5 h-3.5 text-amber-500" /> Log Call
+            </Link>
+          )}
+          {(hasFeature("followups") || hasFeature("followup_board")) && (
+            <Link
+              href={hasFeature("followup_board") ? "/follow-ups" : "/followups"}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs transition-all active:scale-95 hover:opacity-95"
+            >
+              <CalendarClock className="w-3.5 h-3.5" /> Follow-ups
+            </Link>
+          )}
         </div>
       </div>
+      )}
 
       {/* ── 3. 6-CARD HIGH-IMPACT 360° KPI GRID ─────────────────────────────────── */}
+      {kpiCards.length > 0 && (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {kpiCards.map(c => {
           const Icon = c.icon;
@@ -524,6 +564,7 @@ export default function OperationsDashboard({
           );
         })}
       </div>
+      )}
 
       {/* Unassigned Leads & Workload Quick Bar */}
       <DashboardManagement
@@ -534,8 +575,10 @@ export default function OperationsDashboard({
       />
 
       {/* ── 4. 360° TOUCHPOINTS GRID: MEETINGS, CALLS & FOLLOW-UPS ─────────────── */}
+      {(hasFeature("meetings") || hasFeature("calls") || show("followups", "followups")) && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Card 1: Meetings & Agenda (360° View) */}
+        {hasFeature("meetings") && (
         <div className={panel}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/5">
             <div className="flex items-center gap-2">
@@ -593,8 +636,10 @@ export default function OperationsDashboard({
             )}
           </div>
         </div>
+        )}
 
         {/* Card 2: Calls & Touchpoints (360° View) */}
+        {hasFeature("calls") && (
         <div className={panel}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/5">
             <div className="flex items-center gap-2">
@@ -648,19 +693,23 @@ export default function OperationsDashboard({
             )}
           </div>
         </div>
+        )}
 
         {/* Card 3: Urgent Follow-ups & Reminders (360° View) */}
+        {show("followups", "followups") && (
         <div>
           <FollowUpsWidget />
         </div>
+        )}
       </div>
+      )}
 
       {/* AI Call Pitch Drawer */}
       {show("call_pitch", "calls") && hasFeature("clients") && !isDemo && callPitch}
 
       {/* ── 5. B2B ENTERPRISE VS B2C PANELS ACCORDING TO VIEW MODE ─────────────── */}
       {/* If All or B2B: Show Pipeline & Proposals */}
-      {(viewMode === "all" || viewMode === "b2b") && (
+      {(viewMode === "all" || viewMode === "b2b") && show("lead_stages", "leads") && (
         <section className={panel}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/5">
             <div>
@@ -705,7 +754,7 @@ export default function OperationsDashboard({
       )}
 
       {/* If All or B2C: Show Institute / Direct Consumer Admissions & Course Fees */}
-      {(viewMode === "all" || viewMode === "b2c") && institute && (
+      {(viewMode === "all" || viewMode === "b2c") && institute && (show("admissions", "institute") || show("fee_health", "institute")) && (
         <section className={panel}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/5">
             <div>

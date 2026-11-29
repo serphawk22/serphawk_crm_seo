@@ -237,7 +237,7 @@ export default function HomePage() {
 
   if (home === "platform" || !loaded || home === "command_center" || home === "dashboard_b2c" || home === "admissions") return null;
   if (home === "none") {
-    if (["SalesManager", "Sales", "Employee"].includes(role || "")) {
+    if (["SalesManager", "Sales", "Employee"].includes(role || "") && features.leads !== false) {
       return <SalesDashboard name={user?.name || email} />;
     }
     return <FeatureAccessNotice kind="module" feature={role === "Admissions" ? "Admissions" : "Dashboard"} />;
@@ -247,7 +247,7 @@ export default function HomePage() {
 }
 
 function Dashboard() {
-  const { hasFeature } = useTenantConfig();
+  const { hasFeature, features } = useTenantConfig();
   const { role, email, user } = useRole();
   const { t, language } = useLanguage();
   const [stats, setStats] = useState<StatsData>(null);
@@ -275,6 +275,7 @@ function Dashboard() {
     { href: "/store", icon: Briefcase, gradient: "from-indigo-500 to-violet-600", title: language === 'es' ? "Servicios de Crecimiento" : "Growth Services", description: language === 'es' ? "Explore nuestro catálogo exclusivo de servicios de crecimiento. Solicite cualquier cosa y reciba una cotización personalizada." : "Explore our exclusive catalog of growth services. Request anything and receive a personalized quote from your dedicated team.", roles: ["Client"] },
   ];
 
+  const featuresSignature = JSON.stringify(features);
   useEffect(() => {
     if (!role) return;
     const url = `${API_BASE_URL}/dashboard-stats?role=${role}&email=${email}`;
@@ -286,7 +287,7 @@ function Dashboard() {
       },
       60_000
     ).catch(() => setLoading(false));
-  }, [role, email]);
+  }, [role, email, featuresSignature]);
 
   if (loading) {
     return (

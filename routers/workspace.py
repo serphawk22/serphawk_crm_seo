@@ -26,7 +26,7 @@ router = APIRouter(tags=["workspace"])
 @router.get("/support/helpdesk")
 def support_helpdesk(session: Session = Depends(get_session)):
     user = _user(session)
-    if _role(user) not in {"Admin", "SuperAdmin", "SalesManager", "Sales", "Employee", "ProjectMember", "Demo"}:
+    if _role(user) not in {"Admin", "SuperAdmin", "SalesManager", "Sales", "Employee", "ProjectMember", "Demo", "Admissions"}:
         raise HTTPException(status_code=403, detail="Staff support only")
     tid = _my_tenant(user)
     return {"url": tenant_settings.get_setting(tid, "support_portal_url", "https://projecthub.serphawk.in/client/login")}

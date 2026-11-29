@@ -12,12 +12,12 @@ router = APIRouter()
 
 @router.get("/dashboard-b2c/stats")
 def dashboard_b2c(session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Demo"])
-    from modules import features, dashboard
+    actor = _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"])
+    from modules import features, dashboard, sales_access
     tid = current_tenant_id.get()
     if not tid or not features.is_enabled(tid, "institute"):
         raise HTTPException(status_code=403, detail="An institute company is required")
-    enabled = features.effective_features(tid)
+    enabled = sales_access.effective_modules(tid, _normalize_role(actor.role))
     settings = dict(enabled)
     for section in dashboard.SECTIONS:
         settings[f"dashboard_{section}"] = enabled.get(f"dashboard_b2c_{section}", True)
@@ -46,8 +46,9 @@ def institute_report(
     all_time: Optional[bool] = False,
     session: Session = Depends(get_session),
 ):
-    current_user = _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Demo", "Employee"])
+    current_user = _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Sales", "Demo", "Employee", "Admissions"])
     user_role = _normalize_role(current_user.role)
+    admissions_user_id = current_user.id if user_role == "Admissions" else None
     if user_role in {"Employee", "SalesManager", "Sales"}:
         salesperson_id = current_user.id
     if not current_tenant_id.get():
@@ -69,7 +70,17 @@ def institute_report(
         tenant_id = current_tenant_id.get()
         if tenant_id and hasattr(model, "tenant_id"):
             query = query.where(model.tenant_id == tenant_id)
-        if salesperson_id:
+        if admissions_user_id:
+            assigned_students = select(Student.id).where(Student.tenant_id == tenant_id, Student.admissions_assignee_id == admissions_user_id)
+            if model is Student:
+                query = query.where(Student.id.in_(assigned_students))
+            elif model is Enrollment:
+                query = query.where(Enrollment.student_id.in_(assigned_students))
+            elif model is PaymentRecord:
+                query = query.where(PaymentRecord.student_id.in_(assigned_students))
+            elif model is Attendance:
+                query = query.where(Attendance.student_id.in_(assigned_students))
+        elif salesperson_id:
             from sqlalchemy import or_
             assigned_students = select(Student.id).where(Student.tenant_id == tenant_id,
                 or_(Student.assigned_salesperson_id == salesperson_id,

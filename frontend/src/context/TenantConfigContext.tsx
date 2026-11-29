@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { API_BASE_URL } from "@/config";
+import { cacheClear } from "@/lib/cache";
 import { useRole } from "@/context/RoleContext";
 import { useCompanyBrand } from "@/components/CompanyBoundary";
 
@@ -74,8 +75,18 @@ export function TenantConfigProvider({ children }: { children: ReactNode }) {
         const data = await res.json();
         if (!alive) return;
         // keep the same objects when nothing changed, so a quiet re-check does not re-render the whole app
-        setFeatures((prev) => (JSON.stringify(prev) === JSON.stringify(data.features || {}) ? prev : data.features || {}));
-        setSettings((prev) => (JSON.stringify(prev) === JSON.stringify(data.settings || {}) ? prev : data.settings || {}));
+        setFeatures((prev) => {
+          const next = data.features || {};
+          if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+          cacheClear();
+          return next;
+        });
+        setSettings((prev) => {
+          const next = data.settings || {};
+          if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+          cacheClear();
+          return next;
+        });
         setPreset(data.preset ?? null);
         if (data.settings?.locale && typeof window !== "undefined" && !localStorage.getItem("crm-language-manual")) {
           const desired = data.settings.locale === "es" ? "es" : "en";
@@ -94,21 +105,40 @@ export function TenantConfigProvider({ children }: { children: ReactNode }) {
   }, [isAuthenticated, user?.id, nonce]);
 
   // The company's modules can be switched on or off by its administrator while people are signed in: look again when the
-  // tab regains focus, so menus and pages follow the profile without anyone having to sign in again.
+  // tab regains focus or receives a live config-change broadcast, so menus and pages update without signing in again.
   useEffect(() => {
     if (!isAuthenticated || !user?.id) return;
-    let last = Date.now();
-    const recheck = () => {
-      if (document.visibilityState === "hidden" || Date.now() - last < 15000) return;
-      last = Date.now();
+    let last = 0;
+    const recheck = (force = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden" && !force) return;
+      const now = Date.now();
+      if (!force && now - last < 500) return;
+      last = now;
       setNonce((n) => n + 1);
     };
+    const onFocus = () => recheck(false);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "crm-tenant-config-updated") recheck(true);
+    };
+    const onCustom = () => recheck(true);
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("crm-tenant-config");
+        channel.onmessage = () => recheck(true);
+      }
+    } catch {}
     // Module settings refresh on return to the app or an explicit settings change, without idle queries.
-    window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("crm-tenant-config-updated", onCustom);
     return () => {
-      window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("crm-tenant-config-updated", onCustom);
+      if (channel) channel.close();
     };
   }, [isAuthenticated, user?.id]);
 
