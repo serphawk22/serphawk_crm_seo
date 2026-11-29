@@ -215,11 +215,11 @@ class FeatureApi(TenantIsolationBase):
         body2 = {**body, "name": "beta3"}
         self.assertEqual(self.client.post("/superadmin/tenants", headers=self.sa(), json=body2).status_code, 409)
 
-    def test_onboarding_defaults_to_visible_standard_preset(self):
+    def test_onboarding_defaults_to_flagship_preset(self):
         response = self.client.post("/superadmin/tenants", headers=self.sa(), json={
             "name": "default-preset", "admin_email": "default@preset.test", "admin_name": "Default"})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["preset"], "standard")
+        self.assertEqual(response.json()["preset"], "serphawk")
         self.assertNotIn("agency", {preset["key"] for preset in presets.list_presets()})
 
     def test_onboarding_validates_input(self):

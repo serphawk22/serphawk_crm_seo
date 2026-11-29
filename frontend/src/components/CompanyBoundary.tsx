@@ -10,6 +10,7 @@ export type CompanyBrand = {
   brand_logo_url?: string;
   primary_color?: string;
   locale?: string;
+  lead_form_available?: boolean;
 };
 
 const CompanyContext = createContext<CompanyBrand>({ company: false });
@@ -112,7 +113,7 @@ export default function CompanyBoundary({ children }: { children: React.ReactNod
                 </div>
               </div>
 
-              {!isLoginPage && (
+              {!isLoginPage && brand.lead_form_available === true && (
                 <div className="flex items-center gap-3 shrink-0">
                   {isLeadPage ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 shadow-2xs">

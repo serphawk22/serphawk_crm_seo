@@ -121,7 +121,9 @@ export default function ClientManagementPage() {
     const legacy: Record<string, string> = {
       agency: "Digital agency CRM",
       "agency-voice": "Digital agency CRM + AI voice caller",
-      institute: "Training institute",
+      sales_instance: "Sales Instance",
+      administrator_instance: "Administrator Instance",
+      combined_instance: "Combined (Sales + Admissions)",
       "design-agency": "Design / marketing agency (Spanish-first)",
     };
     return { ...legacy, ...Object.fromEntries(presets.map((p) => [p.key, p.label])) };

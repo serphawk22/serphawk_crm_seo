@@ -61,7 +61,10 @@ def _super(session: Session) -> User:
 def onboarding_options(session: Session = Depends(get_session)):
     """Company setup choices without entering the tenant-only registration route."""
     _super(session)
-    return onboarding.options()
+    options = onboarding.options()
+    for industry in options["industries"]:
+        industry["preset"] = "institute" if industry["key"] == "education" else "serphawk"
+    return options
 
 
 def _my_tenant(user: User) -> Optional[int]:
@@ -361,7 +364,7 @@ class OnboardRequest(BaseModel):
     business_name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
-    preset: str = "standard"
+    preset: str = "serphawk"
     admin_email: str
     admin_name: str
     admin_password: Optional[str] = None   # generated and returned once when omitted
@@ -378,8 +381,11 @@ def _onboard(session: Session, body: OnboardRequest) -> dict:
 
     if not presets.is_known_preset(body.preset):
         raise HTTPException(status_code=422, detail=f"Unknown preset '{body.preset}'")
-    if body.account_role not in {"Admin", "SalesManager"}:
-        raise HTTPException(status_code=422, detail="Choose Admin or SalesManager")
+    account_roles = {"Admin", "SalesManager"}
+    if presets.supports_admissions(body.preset):
+        account_roles.add("Admissions")
+    if body.account_role not in account_roles:
+        raise HTTPException(status_code=422, detail="Choose a role supported by the selected setup")
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="name is required")

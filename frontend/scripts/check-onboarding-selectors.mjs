@@ -25,7 +25,8 @@ function harness(call, errors = []) {
     useEffect(fn) { if (!mounted) effects.push(fn); },
     useMemo: fn => fn(), useCallback: fn => fn,
   };
-  const shared = { PRESET_ORDER: ["serphawk", "standard", "bpo", "full"], call, displayName: t => t.name };
+  const presetOrderSource = fs.readFileSync("src/app/superadmin/clients/shared.tsx", "utf8").match(/export const PRESET_ORDER = (\[[^;]+\]);/);
+  const shared = { PRESET_ORDER: JSON.parse(presetOrderSource[1]), call, displayName: t => t.name };
   const imports = name => {
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
@@ -79,8 +80,11 @@ test("business and country selectors render options and submit canonical values"
   const h = harness(async (path, init) => { writes.push({ path, body: JSON.parse(init.body) }); return { tenant_id: 9 }; });
   const component = compile("src/app/superadmin/clients/NewClientDrawer.tsx", h.imports);
   const props = { open: true, onClose() {}, onCreated() {}, onConfigure() {}, onError() {},
-    presets: [{ key: "serphawk" }, { key: "bpo" }], regions: {
-      industries: [{ key: "logistics", label: "Logistics", preset: "bpo" }],
+    presets: [
+      { key: "serphawk", features: ["leads"] }, { key: "institute", features: ["leads", "institute"] },
+      { key: "full", features: ["institute"] }, { key: "sales_instance", features: ["leads"] },
+    ], regions: {
+      industries: [{ key: "education", label: "Education", preset: "institute" }],
       countries: [{ code: "IN", name: "India", dial_code: "+91" }],
     } };
   const render = () => h.render(component, props);
@@ -88,11 +92,17 @@ test("business and country selectors render options and submit canonical values"
   const country = find(tree, node => node.props?.id === "new-client-country");
   const industry = find(tree, node => node.props?.id === "new-client-industry");
   assert.ok(find(country, node => node.type === "option" && node.props.value === "IN"));
-  assert.ok(find(industry, node => node.type === "option" && node.props.value === "logistics"));
+  assert.ok(find(industry, node => node.type === "option" && node.props.value === "education"));
   assert.ok(find(tree, node => node.type === "label" && node.props.htmlFor === "new-client-country"));
   country.props.onChange({ target: { value: "IN" } });
-  industry.props.onChange({ target: { value: "logistics" } });
+  const roleField = () => find(tree, node => node.props?.id === "new-client-role");
+  assert.ok(!find(roleField(), node => node.type === "option" && node.props.value === "Admissions"));
+  assert.ok(!find(tree, node => node.props?.key === "sales_instance"));
+  industry.props.onChange({ target: { value: "education" } });
   tree = render();
+  assert.ok(find(roleField(), node => node.type === "option" && node.props.value === "SalesManager"));
+  assert.ok(find(roleField(), node => node.type === "option" && node.props.value === "Admissions"));
+  roleField().props.onChange({ target: { value: "Admissions" } });
   for (const [placeholder, value] of [["Acme Logistics", "My Company"], ["Jane Doe", "My Admin"], ["jane@acme.com", "admin@mycompany.test"]]) {
     find(tree, node => node.type === "input" && node.props.placeholder === placeholder).props.onChange({ target: { value } });
     tree = render();
@@ -100,6 +110,7 @@ test("business and country selectors render options and submit canonical values"
   await find(tree, node => node.type === "button" && node.props.onClick?.name === "submit").props.onClick();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].body.country, "IN");
-  assert.equal(writes[0].body.industry, "logistics");
-  assert.equal(writes[0].body.preset, "bpo");
+  assert.equal(writes[0].body.industry, "education");
+  assert.equal(writes[0].body.preset, "institute");
+  assert.equal(writes[0].body.account_role, "Admissions");
 });
