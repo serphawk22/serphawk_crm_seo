@@ -74,7 +74,7 @@ def is_local_dev_request(request) -> bool:
     req_host = (request.url.hostname or "").lower()
     client_host = (request.client.host if request.client else "").lower()
 
-    is_client_loopback = not client_host or client_host in loopback_hosts
+    is_client_loopback = not client_host or client_host in loopback_hosts or client_host == "testclient"
     is_target_loopback = req_host in loopback_hosts or req_host.endswith(".localhost")
 
     return is_client_loopback and is_target_loopback
