@@ -138,7 +138,8 @@ class FeatureApi(TenantIsolationBase):
 
     def test_admissions_access_is_operator_managed_and_role_specific(self):
         with Session(S.ENGINE) as session:
-            features.set_features(session, 2, {"institute": True})
+            features.set_features(session, 2, {"institute": True, "dashboard_b2c": True, "leads": True, "followups": True,
+                                               "inbox": True, "cases": True, "support_sh": True, "reports": True})
             admissions = User(tenant_id=2, role="Admissions", name="Admissions", email="admissions@t2.test", password="x")
             session.add(admissions)
             session.commit()
@@ -148,6 +149,41 @@ class FeatureApi(TenantIsolationBase):
         self.assertEqual(self.client.put(path, json={"institute": False}, headers=self.as_tenant(2)).status_code, 403)
         self.assertEqual(self.client.put("/tenant/settings", json={"settings": {"admissions_module_access": {}}},
                                         headers=self.as_tenant(2)).status_code, 403)
+        # Team Directory is Admin-only and never enabled for Admissions
+        me_initial = self.client.get("/me/features", headers=headers)
+        self.assertEqual(me_initial.headers.get("cache-control"), "no-store")
+        self.assertFalse(me_initial.json()["features"]["teams"])
+        # Enabled modules work end-to-end for Admissions and shut off immediately when toggled in SuperAdmin
+        for mod_key, check_path in (
+            ("dashboard_b2c", "/dashboard-b2c/stats"),
+            ("followups", "/followups/summary"),
+            ("inbox", "/inbox/counts"),
+            ("cases", "/cases"),
+            ("support_sh", "/support/helpdesk"),
+            ("reports", "/institute/reports"),
+        ):
+            self.assertEqual(self.client.get(check_path, headers=headers).status_code, 200, f"{mod_key} ON -> {check_path}")
+            self.assertEqual(self.client.put(path, json={mod_key: False}, headers=self.sa()).status_code, 200)
+            self.assertFalse(self.client.get("/me/features", headers=headers).json()["features"][mod_key], mod_key)
+            self.assertEqual(self.client.get(check_path, headers=headers).status_code, 403, f"{mod_key} OFF -> {check_path}")
+            self.assertEqual(self.client.put(path, json={mod_key: True}, headers=self.sa()).status_code, 200)
+            self.assertTrue(self.client.get("/me/features", headers=headers).json()["features"][mod_key], mod_key)
+            self.assertEqual(self.client.get(check_path, headers=headers).status_code, 200, f"{mod_key} RE-ON -> {check_path}")
+        # Dashboard B2C section switches in Admissions access filter /dashboard-b2c/stats immediately
+        self.assertEqual(self.client.put(path, json={"dashboard_b2c_lead_stages": False}, headers=self.sa()).status_code, 200)
+        b2c_ops = self.client.get("/dashboard-b2c/stats", headers=headers).json()["operations"]
+        self.assertNotIn("leadStages", b2c_ops)
+        # Retired keys in stored overrides are stripped cleanly so subsequent SuperAdmin saves never fail with 422
+        with Session(S.ENGINE) as session:
+            from database import TenantSettings
+            row = session.exec(select(TenantSettings).where(TenantSettings.tenant_id == 2).execution_options(skip_tenant=True)).first()
+            row.settings = {**(row.settings or {}), "admissions_module_access": {"voice_agent": False, "leads": False}}
+            session.add(row)
+            session.commit()
+        tenant_settings.invalidate(2)
+        cleaned = self.client.get(path, headers=self.sa()).json()["overrides"]
+        self.assertNotIn("voice_agent", cleaned)
+        self.assertEqual(cleaned.get("leads"), False)
         response = self.client.put(path, json={"institute": False}, headers=self.sa())
         self.assertEqual(response.status_code, 200, response.text)
         self.assertFalse(self.client.get("/me/features", headers=headers).json()["features"]["institute"])
@@ -215,11 +251,11 @@ class FeatureApi(TenantIsolationBase):
         body2 = {**body, "name": "beta3"}
         self.assertEqual(self.client.post("/superadmin/tenants", headers=self.sa(), json=body2).status_code, 409)
 
-    def test_onboarding_defaults_to_visible_standard_preset(self):
+    def test_onboarding_defaults_to_flagship_preset(self):
         response = self.client.post("/superadmin/tenants", headers=self.sa(), json={
             "name": "default-preset", "admin_email": "default@preset.test", "admin_name": "Default"})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["preset"], "standard")
+        self.assertEqual(response.json()["preset"], "serphawk")
         self.assertNotIn("agency", {preset["key"] for preset in presets.list_presets()})
 
     def test_onboarding_validates_input(self):

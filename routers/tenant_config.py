@@ -16,7 +16,7 @@ Tenant configuration API: feature entitlements, branding/behaviour settings and 
 import secrets
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -61,7 +61,10 @@ def _super(session: Session) -> User:
 def onboarding_options(session: Session = Depends(get_session)):
     """Company setup choices without entering the tenant-only registration route."""
     _super(session)
-    return onboarding.options()
+    options = onboarding.options()
+    for industry in options["industries"]:
+        industry["preset"] = "institute" if industry["key"] == "education" else "serphawk"
+    return options
 
 
 def _my_tenant(user: User) -> Optional[int]:
@@ -81,13 +84,14 @@ def _tenant_or_404(session: Session, tenant_id: int) -> Tenant:
 
 # ── Current tenant ───────────────────────────────────────────────────────────
 @router.get("/me/features")
-def my_features(session: Session = Depends(get_session)):
+def my_features(response: Response, session: Session = Depends(get_session)):
+    response.headers["Cache-Control"] = "no-store"
     user = _user(session)
     tid = _my_tenant(user)
-    preset, _ = tenant_settings.get_stored(tid) if tid else (None, {})
-    settings = tenant_settings.get_settings(tid)
+    preset, _ = tenant_settings.get_stored(tid, use_cache=False) if tid else (None, {})
+    settings = tenant_settings.get_settings(tid, use_cache=False)
     from modules.sales_access import effective_modules
-    enabled = effective_modules(tid, _role(user))
+    enabled = effective_modules(tid, _role(user), use_cache=False)
     if tid and enabled.get("institute") and not settings.get("lead_statuses"):
         from addons.institute.routes import LEAD_STAGES
         settings = {**settings, "lead_statuses": list(LEAD_STAGES)}
@@ -132,9 +136,11 @@ def get_sales_access(tenant_id: Optional[int] = None, session: Session = Depends
         raise HTTPException(status_code=403, detail="Admins only")
     tid = tenant_id if tenant_id is not None else _my_tenant(user)
     from modules.sales_access import effective_modules
-    return {"catalog": features.catalog(), "entitlements": features.effective_features(tid),
-            "access": effective_modules(tid, "SalesManager"),
-            "overrides": tenant_settings.get_setting(tid, "sales_module_access", {}) or {}}
+    raw = tenant_settings.get_setting(tid, "sales_module_access", {}, use_cache=False) or {}
+    clean_overrides = {k: bool(v) for k, v in raw.items() if k in features.FEATURES and k != "teams" and isinstance(v, bool)}
+    return {"catalog": features.catalog(), "entitlements": features.effective_features(tid, use_cache=False),
+            "access": effective_modules(tid, "SalesManager", use_cache=False),
+            "overrides": clean_overrides}
 
 
 @router.put("/tenant/sales-access")
@@ -161,9 +167,11 @@ def get_admissions_access(tenant_id: int, session: Session = Depends(get_session
     _super(session)
     _tenant_or_404(session, tenant_id)
     from modules.sales_access import effective_modules
-    return {"catalog": features.catalog(), "entitlements": features.effective_features(tenant_id),
-            "access": effective_modules(tenant_id, "Admissions"),
-            "overrides": tenant_settings.get_setting(tenant_id, "admissions_module_access", {}) or {}}
+    raw = tenant_settings.get_setting(tenant_id, "admissions_module_access", {}, use_cache=False) or {}
+    clean_overrides = {k: bool(v) for k, v in raw.items() if k in features.FEATURES and k != "teams" and isinstance(v, bool)}
+    return {"catalog": features.catalog(), "entitlements": features.effective_features(tenant_id, use_cache=False),
+            "access": effective_modules(tenant_id, "Admissions", use_cache=False),
+            "overrides": clean_overrides}
 
 
 @router.put("/superadmin/tenants/{tenant_id}/admissions-access")
@@ -361,7 +369,7 @@ class OnboardRequest(BaseModel):
     business_name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
-    preset: str = "standard"
+    preset: str = "serphawk"
     admin_email: str
     admin_name: str
     admin_password: Optional[str] = None   # generated and returned once when omitted
@@ -378,16 +386,20 @@ def _onboard(session: Session, body: OnboardRequest) -> dict:
 
     if not presets.is_known_preset(body.preset):
         raise HTTPException(status_code=422, detail=f"Unknown preset '{body.preset}'")
-    if body.account_role not in {"Admin", "SalesManager"}:
-        raise HTTPException(status_code=422, detail="Choose Admin or SalesManager")
+    account_roles = {"Admin", "SalesManager"}
+    if presets.supports_admissions(body.preset):
+        account_roles.add("Admissions")
+    if body.account_role not in account_roles:
+        raise HTTPException(status_code=422, detail="Choose a role supported by the selected setup")
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="name is required")
-    if session.exec(select(Tenant).where(Tenant.name == name)).first():
+    if session.exec(select(Tenant).where(func.lower(Tenant.name) == name.lower()).execution_options(skip_tenant=True)).first():
         raise HTTPException(status_code=409, detail="A tenant with this name already exists")
     admin_email = body.admin_email.strip()
     if onboarding.email_in_use(session, admin_email):
         raise HTTPException(status_code=409, detail="A user with this admin email already exists")
+    subdomain_slug = body.subdomain_slug.strip().lower() if body.subdomain_slug and body.subdomain_slug.strip() else None
 
     # Settings: preset defaults < what the company profile implies < what the operator typed
     profile = {"company_name": body.business_name or name, "industry": body.industry, "country": body.country,
@@ -401,7 +413,7 @@ def _onboard(session: Session, body: OnboardRequest) -> dict:
             session, company_name=body.business_name or name, tenant_name=name, admin_name=body.admin_name,
             admin_email=admin_email, password_hash=_hash_password(password), phone=body.phone, preset=body.preset,
             settings=settings, is_trial=body.is_trial, limits=body.limits, business_email=body.email,
-            admin_role=body.account_role, subdomain_slug=body.subdomain_slug)
+            admin_role=body.account_role, subdomain_slug=subdomain_slug)
     except IntegrityError:
         session.rollback()
         raise HTTPException(status_code=409, detail="An account or subdomain was claimed concurrently; choose another name")

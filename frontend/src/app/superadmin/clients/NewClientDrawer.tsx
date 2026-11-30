@@ -52,11 +52,13 @@ export default function NewClientDrawer({ open, onClose, presets, regions, onCre
   );
   const set = (patch: Partial<typeof EMPTY>) => setForm((f) => ({ ...f, ...patch }));
   const suggested = regions.industries.find((i) => i.key === form.industry && i.preset && PRESET_ORDER.includes(i.preset))?.preset;
+  const supportsAdmissions = sortedPresets.find((setup) => setup.key === preset)?.features.includes("institute");
+  const accountRole = !supportsAdmissions && form.account_role === "Admissions" ? "Admin" : form.account_role;
 
   const problems = {
     business_name: !form.business_name.trim() ? "Enter the company name" : "",
     name: !form.name.trim() ? "Enter an account name" : "",
-    admin_name: !form.admin_name.trim() ? "Enter the admin's name" : "",
+    admin_name: !form.admin_name.trim() ? "Enter the account holder's name" : "",
     admin_email: !EMAIL.test(form.admin_email.trim()) ? "Enter a valid email address" : "",
     admin_password: form.admin_password && form.admin_password.length < 8 ? "Use at least 8 characters, or leave it blank to generate one" : "",
   };
@@ -71,7 +73,7 @@ export default function NewClientDrawer({ open, onClose, presets, regions, onCre
       const body: Record<string, any> = {
         subdomain_slug: form.name.trim(),
         name: form.name.trim(), business_name: form.business_name.trim(), preset, admin_name: form.admin_name.trim(),
-        admin_email: form.admin_email.trim(), account_role: form.account_role, country: form.country || null, industry: form.industry || null, is_trial: form.is_trial,
+        admin_email: form.admin_email.trim(), account_role: accountRole, country: form.country || null, industry: form.industry || null, is_trial: form.is_trial,
       };
       if (form.admin_password) body.admin_password = form.admin_password;
       const out = await call("/superadmin/tenants", { method: "POST", body: JSON.stringify(body) });
@@ -181,18 +183,20 @@ export default function NewClientDrawer({ open, onClose, presets, regions, onCre
 
           <section>
             <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">2. The account login</h3>
-            <label className={labelCls}>Account role</label>
-            <select className={`${inputCls} mb-4`} value={form.account_role} onChange={e => set({ account_role: e.target.value })}>
-              <option value="Admin"><LocalizedText text={"Admin"} /></option><option value="SalesManager"><LocalizedText text={"Sales Manager"} /></option>
+            <label htmlFor="new-client-role" className={labelCls}>Account role</label>
+            <select id="new-client-role" className={`${inputCls} mb-4`} value={accountRole} onChange={e => set({ account_role: e.target.value })}>
+              <option value="Admin"><LocalizedText text={"Admin"} /></option>
+              <option value="SalesManager"><LocalizedText text={"Sales Manager"} /></option>
+              {supportsAdmissions && <option value="Admissions"><LocalizedText text={"Admissions"} /></option>}
             </select>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className={labelCls}>Admin name</label>
+                <label className={labelCls}>Login name</label>
                 <input className={`${inputCls} ${bad("admin_name")}`} placeholder="Jane Doe" value={form.admin_name} onChange={(e) => set({ admin_name: e.target.value })} />
                 {field("admin_name")}
               </div>
               <div>
-                <label className={labelCls}>Admin email</label>
+                <label className={labelCls}>Login email</label>
                 <input type="email" className={`${inputCls} ${bad("admin_email")}`} placeholder="jane@acme.com" value={form.admin_email} onChange={(e) => set({ admin_email: e.target.value })} />
                 {field("admin_email")}
               </div>
@@ -210,42 +214,10 @@ export default function NewClientDrawer({ open, onClose, presets, regions, onCre
           <section>
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">3. Instance Workspace Setup</h3>
-                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Select the instance for this client: Sales Instance, Administrator Instance (Admissions), or Combined.</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">3. Workspace setup</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">Choose the modules to enable for this client.</p>
               </div>
               {suggested && <span className="inline-flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-300"><Sparkles className="h-3.5 w-3.5" /> Suggested for this business type</span>}
-            </div>
-
-            {/* Explicit Administrator Instance Question */}
-            <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/70 to-blue-50/50 p-3.5 dark:border-indigo-900/60 dark:bg-indigo-950/20 mb-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">Include Administrator Instance (Admissions Department)?</p>
-                <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">Enable admissions for courses, batches, and administrator follow-up on remaining student fees.</p>
-              </div>
-              <div className="flex gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => { setPreset("combined_instance"); setPresetTouched(true); }}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition ${
-                    preset === "combined_instance" || preset === "administrator_instance"
-                      ? "bg-indigo-600 text-white shadow-xs"
-                      : "bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 hover:bg-slate-50"
-                  }`}
-                >
-                  ✓ Yes (Include)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPreset("sales_instance"); setPresetTouched(true); }}
-                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition ${
-                    preset === "sales_instance"
-                      ? "bg-indigo-600 text-white shadow-xs"
-                      : "bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 hover:bg-slate-50"
-                  }`}
-                >
-                  No (Sales Only)
-                </button>
-              </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

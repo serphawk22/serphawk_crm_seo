@@ -42,7 +42,7 @@ print(f"[voice_agent] Twilio webhook base candidates: "
       f"{', '.join(va.base_candidates()) or '(UNSET — set VOICE_AGENT_BASE_URL or PUBLIC_BASE_URL)'}",
       flush=True)
 
-ALLOWED_ROLES = {"Admin", "SalesManager", "Employee", "Demo", "SuperAdmin"}
+ALLOWED_ROLES = {"Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo", "SuperAdmin"}
 ACTIVE_STATUSES = {"queued", "initiated", "ringing", "in-progress"}
 TERMINAL_STATUSES = {"completed", "busy", "failed", "no-answer", "canceled"}
 MAX_WAIT_LOOPS = 200  # ~10 minutes of agent typed-mode listening

@@ -19,6 +19,8 @@ _CRM_BASE = {"leads", "contacts", "clients", "work_queue", "projects", "task_she
 _FLAGSHIP_SUITE = {"cases", "invoices", "support_sh", "lead_sources", "lead_source_analytics", "finance_suite", "ownership", "stock_movements", "meeting_history", "command_center",
                    "ai_reports", "dropped_clients", "proposals_portal", "followup_board"}
 
+CLIENT_SETUP_KEYS = ("serphawk", "institute", "full")
+
 PRESETS: Dict[str, dict] = {
     "sales_instance": {
         "label": "Sales Instance",
@@ -27,7 +29,7 @@ PRESETS: Dict[str, dict] = {
         "features": {"command_center", "leads", "contacts", "work_queue", "followups", "meetings", "calls", "teams",
                      "leaderboard", "inbox", "email_agent", "lead_sources", "lead_source_analytics", "billing",
                      "invoices", "proposals", "proposals_portal", "ai_reports", "followup_board"},
-        "settings": {"sales_scoping": True, "lead_auto_assign": True, "lead_assignment": "roundrobin",
+        "settings": {"sales_scoping": True, "lead_auto_assign": True, "lead_assignment": "workload",
                      "home_dashboard": "command_center",
                      "lead_statuses": ["New", "Contacted", "Not Responded", "Neutral", "Positive", "Negative", "Converted"]},
     },
@@ -49,26 +51,25 @@ PRESETS: Dict[str, dict] = {
                      "meetings", "calls", "teams", "leaderboard", "inbox", "followups", "email_agent", "lead_sources",
                      "lead_source_analytics", "institute", "billing", "invoices", "proposals", "proposals_portal",
                      "ai_reports", "followup_board"},
-        "settings": {"sales_scoping": True, "lead_auto_assign": True, "lead_assignment": "roundrobin",
+        "settings": {"sales_scoping": True, "lead_auto_assign": True, "lead_assignment": "workload",
                      "home_dashboard": "dashboard_b2c", "default_currency": "INR", "timezone": "Asia/Kolkata",
                      "lead_statuses": ["New", "Contacted", "Not Responded", "Webinar Scheduled", "Walk-in Scheduled",
                                        "Converted", "Enrolled", "Lost"]},
     },
     "serphawk": {
         "label": "SerpHawk Flagship",
-        "description": "What the main SerpHawk product itself ships: the full CRM plus the business suite (lead sources, "
-                       "revenue and costs, ownership history, command center, AI reports, dropped clients, follow-up board, "
-                       "proposal share links). Apply it to the original SerpHawk company.",
-        "features": {k for k, f in features.FEATURES.items() if f.default_on} | _FLAGSHIP_SUITE,
-        "settings": {"sales_scoping": True,
+        "description": "B2B sales workspace with leads, clients, meetings, outreach, proposals and sales reporting.",
+        "features": {k for k, f in features.FEATURES.items() if f.default_on and f.group != "Institute"
+                     and k != "dashboard_b2c" and f.parent_key != "dashboard_b2c"} | _FLAGSHIP_SUITE | {"public_lead_pages"},
+        "settings": {"sales_scoping": True, "home_dashboard": "command_center",
                      "lead_statuses": ["New", "Contacted", "Not Responded", "Neutral", "Positive", "Negative", "Converted"]},
     },
     "institute": {
-        "label": "Institute (students, courses, batches)",
-        "description": "SCM HB-style: leads and admissions tracking, students, courses, batches, enrollments and fees, "
-                       "attendance, portals, reports, inbox, follow-ups and email agent.",
+        "label": "Institute",
+        "description": "B2C workspace for Sales and Admissions. Track enquiries, enroll students, and manage courses, batches, fees and attendance.",
         "features": {"dashboard_b2c", "cases", "leads", "work_queue", "task_sheet", "reports", "calls", "teams", "leaderboard", "inbox",
-                     "followups", "email_agent", "support", "institute", "ai_reports", "lead_sources", "lead_source_analytics", "followup_board"},
+                     "followups", "email_agent", "support", "institute", "ai_reports", "lead_sources", "lead_source_analytics",
+                     "meetings", "invoices", "followup_board", "public_lead_pages"},
         "settings": {"default_currency": "INR", "timezone": "Asia/Kolkata", "lead_assignment": "revenue",
                      "sales_scoping": True, "home_dashboard": "dashboard_b2c",
                      "lead_statuses": ["New", "Contacted", "Not Responded", "Follow-up", "Webinar Scheduled",
@@ -135,9 +136,18 @@ def is_known_preset(name: str) -> bool:
 
 
 def list_presets() -> list:
-    return [{"key": k, "label": v["label"], "description": v["description"],
-             "features": sorted(v["features"]), "settings": v["settings"],
-             "module_count": features.module_count({key: True for key in v["features"]})} for k, v in PRESETS.items()]
+    setups = []
+    for key in CLIENT_SETUP_KEYS:
+        preset = PRESETS[key]
+        setups.append({"key": key, "label": preset["label"], "description": preset["description"],
+                       "features": sorted(preset["features"]), "settings": preset["settings"],
+                       "module_count": features.module_count(dict.fromkeys(preset["features"], True))})
+    return setups
+
+
+def supports_admissions(name: str) -> bool:
+    preset = PRESETS.get(name) or _LEGACY_PRESETS.get(name)
+    return bool(preset and "institute" in preset["features"])
 
 
 def apply_preset(session: Session, tenant_id: int, name: str, settings_override: Optional[dict] = None, *, commit: bool = True) -> dict:

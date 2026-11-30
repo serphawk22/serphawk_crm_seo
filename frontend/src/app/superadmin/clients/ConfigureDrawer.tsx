@@ -2,10 +2,10 @@
 import { useLanguage } from "@/context/LanguageContext";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Crown, DollarSign, ExternalLink, GraduationCap, Image as ImageIcon, Layers, Loader2, MonitorPlay, Palette, Plus, Puzzle, RotateCcw, Save, Search, Sparkles, Target, Upload } from "lucide-react";
+import { Check, Crown, DollarSign, ExternalLink, GraduationCap, Image as ImageIcon, Loader2, MonitorPlay, Palette, Plus, Puzzle, RotateCcw, Save, Search, Sparkles, Upload } from "lucide-react";
 import Drawer from "@/components/Drawer";
 import { dashboardParent } from "@/lib/dashboardEntitlements";
-import SalesAccessSettings from "@/components/SalesAccessSettings";
+import SalesAccessSettings, { AccessController } from "@/components/SalesAccessSettings";
 import CompanyDomainSettings from "@/components/CompanyDomainSettings";
 import TenantApiUsageTab from "./TenantApiUsageTab";
 import {
@@ -76,7 +76,26 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
   const [demos, setDemos] = useState<any[]>([]);
   const [demoCreated, setDemoCreated] = useState<any>(null);
   const [autofillUrl, setAutofillUrl] = useState("");
+  const [salesDirty, setSalesDirty] = useState(false);
+  const [admissionsDirty, setAdmissionsDirty] = useState(false);
+  const [accessRefreshKey, setAccessRefreshKey] = useState(0);
+  const salesCtrlRef = useRef<AccessController | null>(null);
+  const admissionsCtrlRef = useRef<AccessController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const notifyLiveTenantSync = useCallback((tid: number | null) => {
+    if (typeof window === "undefined") return;
+    const payload = JSON.stringify({ tenantId: tid, ts: Date.now() });
+    try { localStorage.setItem("crm-tenant-config-updated", payload); } catch {}
+    try { window.dispatchEvent(new CustomEvent("crm-tenant-config-updated", { detail: { tenantId: tid } })); } catch {}
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        const ch = new BroadcastChannel("crm-tenant-config");
+        ch.postMessage(payload);
+        ch.close();
+      }
+    } catch {}
+  }, []);
 
   const id = tenant?.id ?? null;
   const name = tenant ? displayName(tenant) : "";
@@ -104,11 +123,14 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
       setDemoCreated(null);
       setPresetChoice("");
       setQuery("");
+      setSalesDirty(false);
+      setAdmissionsDirty(false);
       load(id);
     }
   }, [id, load]);
 
   const featuresDirty = !!cfg && JSON.stringify(draftFeatures) !== JSON.stringify(cfg.features);
+  const modulesDirty = featuresDirty || salesDirty || admissionsDirty;
   const settingsDirty = !!cfg && Object.entries(draftSettings).some(([k, v]) => String(v || "") !== String(cfg.settings[k] ?? ""));
   const on = countModules(catalog, draftFeatures);
   const total = countModules(catalog);
@@ -144,9 +166,23 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
   };
 
   const saveModules = () => run("modules", async () => {
-    const c: Config = await call(`/superadmin/tenants/${id}/features`, { method: "PUT", body: JSON.stringify({ features: draftFeatures }) });
-    setCfg(c); setDraftFeatures(c.features);
-    success("Modules saved", `${name} now has ${countModules(catalog, c.features)} of ${total} modules. Users see the change on their next page load.`);
+    let latestFeatures = cfg?.features || draftFeatures;
+    if (featuresDirty || !cfg) {
+      const c: Config = await call(`/superadmin/tenants/${id}/features`, { method: "PUT", body: JSON.stringify({ features: draftFeatures }) });
+      setCfg(c); setDraftFeatures(c.features);
+      latestFeatures = c.features;
+    }
+    if (salesDirty && salesCtrlRef.current) {
+      await salesCtrlRef.current.save();
+    }
+    if (admissionsDirty && admissionsCtrlRef.current) {
+      await admissionsCtrlRef.current.save();
+    }
+    if (featuresDirty) {
+      setAccessRefreshKey((k) => k + 1);
+    }
+    notifyLiveTenantSync(id);
+    success("Modules saved", `${name} now has ${countModules(catalog, latestFeatures)} of ${total} modules. Changes apply immediately.`);
     onChanged();
   });
 
@@ -155,6 +191,8 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
     const label = presets.find((p) => p.key === presetKey)?.label || presetKey;
     const c: Config = await call(`/superadmin/tenants/${id}/features`, { method: "PUT", body: JSON.stringify({ preset: presetKey }) });
     setCfg(c); setDraftFeatures(c.features); setPresetChoice("");
+    setAccessRefreshKey((k) => k + 1);
+    notifyLiveTenantSync(id);
     success(`${label} applied`, `The workspace setup for ${name} now follows ${label}.`);
     onChanged();
   });
@@ -167,6 +205,7 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
     ]));
     const c: Config = await call(`/superadmin/tenants/${id}/settings`, { method: "PUT", body: JSON.stringify({ settings }) });
     setCfg(c);
+    notifyLiveTenantSync(id);
     success("Branding saved", `${name}'s documents, emails and menu use the new details.`);
     onChanged();
   });
@@ -178,6 +217,7 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
     });
     setCfg(c);
     setDraftSettings((s) => ({ ...s, default_currency: cur }));
+    notifyLiveTenantSync(id);
     success("Workspace currency updated", `${name} now uses ${cur === "INR" ? "Rupees (₹ / INR)" : "Dollar ($ / USD)"} across its workspace.`);
     onChanged();
   });
@@ -189,6 +229,7 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
     });
     setCfg(c);
     setDraftSettings((s) => ({ ...s, locale: lang }));
+    notifyLiveTenantSync(id);
     success("Workspace default language updated", `${name} now defaults to ${lang === "es" ? "Spanish (Español - es)" : "English (en)"}.`);
     onChanged();
   });
@@ -250,20 +291,26 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
         <button key={key} onClick={() => setTab(key)}
           className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-semibold transition ${tab === key ? "border-indigo-600 text-indigo-700 dark:text-indigo-300" : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
           <Icon className="w-4 h-4" /> {label}
-          {key === "modules" && featuresDirty && <span className="h-2 w-2 rounded-full bg-amber-500" title={t("Unsaved changes")} />}
+          {key === "modules" && modulesDirty && <span className="h-2 w-2 rounded-full bg-amber-500" title={t("Unsaved changes")} />}
           {key === "branding" && settingsDirty && <span className="h-2 w-2 rounded-full bg-amber-500" title={t("Unsaved changes")} />}
         </button>
       ))}
     </div>
   );
 
+  const discardAllModules = () => {
+    if (cfg) setDraftFeatures(cfg.features);
+    salesCtrlRef.current?.discard();
+    admissionsCtrlRef.current?.discard();
+  };
+
   const footer =
     tab === "modules" ? (
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-slate-600 dark:text-zinc-400"><b className="text-slate-900 dark:text-white">{on}</b> {t("of")}{" "}{total} {t("modules on")}{featuresDirty && <span className="ml-2 font-medium text-amber-600">{t("Unsaved changes")}</span>}</p>
+        <p className="text-sm text-slate-600 dark:text-zinc-400"><b className="text-slate-900 dark:text-white">{on}</b> {t("of")}{" "}{total} {t("modules on")}{modulesDirty && <span className="ml-2 font-medium text-amber-600">{t("Unsaved changes")}</span>}</p>
         <div className="flex gap-2">
-          {featuresDirty && <button className={ghostBtn} onClick={() => cfg && setDraftFeatures(cfg.features)}><RotateCcw className="w-4 h-4" /> {t("Discard")}</button>}
-          <button className={primaryBtn} onClick={saveModules} disabled={!featuresDirty || busy === "modules"}>
+          {modulesDirty && <button className={ghostBtn} onClick={discardAllModules}><RotateCcw className="w-4 h-4" /> {t("Discard")}</button>}
+          <button className={primaryBtn} onClick={saveModules} disabled={!modulesDirty || busy === "modules"}>
             {busy === "modules" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {t("Save modules")}{" "}</button>
         </div>
       </div>
@@ -297,7 +344,9 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
                 ({
                   agency: "Digital agency CRM",
                   "agency-voice": "Digital agency CRM + AI voice caller",
-                  institute: "Training institute",
+                  sales_instance: "Sales Instance",
+                  administrator_instance: "Administrator Instance",
+                  combined_instance: "Combined (Sales + Admissions)",
                   "design-agency": "Design / marketing agency (Spanish-first)",
                 }[cfg.preset] || cfg.preset)}
             </Badge>
@@ -356,121 +405,6 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
                     }));
                   }}
                 />
-              </div>
-            </div>
-
-            {/* Quick Presets for Instance Selection */}
-            <div className="pt-3 border-t border-indigo-100/80 dark:border-zinc-800/80">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-2">
-                Quick Instance Setup
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "sales_instance")) {
-                      applyPresetDirect("sales_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: false,
-                        dashboard_b2c: false,
-                        leads: true,
-                        contacts: true,
-                        followups: true,
-                        meetings: true,
-                        calls: true,
-                        lead_sources: true,
-                        invoices: true,
-                        proposals: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    !draftFeatures.institute && draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <Target className="w-3.5 h-3.5 text-blue-600" />
-                    Sales Instance Only
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Pure sales CRM: leads, pipelines, salesperson activity, follow-ups & meetings. No admissions department.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "administrator_instance")) {
-                      applyPresetDirect("administrator_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: true,
-                        dashboard_b2c: true,
-                        leads: false,
-                        reports: true,
-                        billing: true,
-                        invoices: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    draftFeatures.institute && !draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <GraduationCap className="w-3.5 h-3.5 text-violet-600" />
-                    Administrator Instance
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Admissions department: students, batches, fee collection follow-up, admission slips and payments.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (presets.some(p => p.key === "combined_instance")) {
-                      applyPresetDirect("combined_instance");
-                    } else {
-                      setDraftFeatures(prev => ({
-                        ...prev,
-                        institute: true,
-                        dashboard_b2c: true,
-                        leads: true,
-                        contacts: true,
-                        clients: true,
-                        followups: true,
-                        meetings: true,
-                        calls: true,
-                        lead_sources: true,
-                        reports: true,
-                        billing: true,
-                        invoices: true,
-                        proposals: true
-                      }));
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-left transition ${
-                    draftFeatures.institute && draftFeatures.leads
-                      ? "border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40"
-                      : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white/60 dark:bg-zinc-900/40"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-xs text-slate-900 dark:text-white">
-                    <Layers className="w-3.5 h-3.5 text-emerald-600" />
-                    Combined (Sales + Admin)
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2">
-                    Full lifecycle: sales rep converts lead to student with advance, and administrator follows up on remaining fees.
-                  </p>
-                </button>
               </div>
             </div>
           </div>
@@ -593,14 +527,27 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
           })}
           {id && (
             <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-zinc-800">
-              <SalesAccessSettings tenantId={id} />
+              <SalesAccessSettings
+                tenantId={id}
+                entitlementsOverride={draftFeatures}
+                refreshKey={accessRefreshKey}
+                onDirtyChange={setSalesDirty}
+                controllerRef={salesCtrlRef}
+              />
               {(draftFeatures.institute || cfg?.features.institute) && (
                 <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-4 dark:border-violet-900/50 dark:bg-violet-950/20">
                   <div className="mb-2 flex items-center gap-2">
                     <GraduationCap className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                     <h4 className="text-xs font-bold uppercase tracking-wider text-violet-900 dark:text-violet-200">Admissions Administrator Access</h4>
                   </div>
-                  <SalesAccessSettings tenantId={id} admissions />
+                  <SalesAccessSettings
+                    tenantId={id}
+                    admissions
+                    entitlementsOverride={draftFeatures}
+                    refreshKey={accessRefreshKey}
+                    onDirtyChange={setAdmissionsDirty}
+                    controllerRef={admissionsCtrlRef}
+                  />
                 </div>
               )}
             </div>

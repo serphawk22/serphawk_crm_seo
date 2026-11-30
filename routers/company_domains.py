@@ -54,15 +54,21 @@ def get_domain(session, tid):
 
 @router.get("/internal/company-brand")
 def public_brand(session=Depends(get_session)):
+    from addons.lead_capture.routes import website_leads_enabled
+
     company = domains.request_company.get()
     if not company:
         return {"company": False}
     tid = company["tenant_id"]
     with using_tenant(tid):
         tenant = session.get(Tenant, tid)
-        settings = tenant_settings.get_settings(tid)
+        settings = tenant_settings.get_settings(tid, use_cache=False)
         brand_name = settings.get("brand_name") or (tenant.business_name if tenant else None) or (tenant.name if tenant else None) or "Company"
+        lead_form_available = bool(
+            settings.get("lead_form_published") and domains.configured() and website_leads_enabled(tid, use_cache=False)
+        )
         return {"company": True, "brand_name": brand_name,
+                "lead_form_available": lead_form_available,
                 **{k: settings.get(k) for k in ("brand_logo_url", "primary_color", "locale")}}
 
 

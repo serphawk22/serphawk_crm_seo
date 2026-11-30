@@ -221,7 +221,7 @@ def list_lead_sources(session: Session = Depends(get_session)):
 @router.get("/lead-sources/overview")
 def lead_source_overview(session: Session = Depends(get_session)):
     """The SCMHB source overview, available independently of the Institute add-on."""
-    _require(session, {"Admin", "SalesManager", "Sales", "Employee", "Demo"})
+    _require(session, {"Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"})
     leads = session.exec(select(Lead).where(Lead.tenant_id == _tid()).order_by(Lead.created_at.desc())).all()
     buckets = {}
     recent = []

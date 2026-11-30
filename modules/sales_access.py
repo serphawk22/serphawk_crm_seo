@@ -41,20 +41,24 @@ def criteria():
     ))
 
 
-def effective_modules(tenant_id, role):
+def effective_modules(tenant_id, role, *, use_cache: bool = True):
     from modules import features, tenant_settings
-    enabled = features.effective_features(tenant_id)
+    enabled = features.effective_features(tenant_id, use_cache=use_cache)
     if role in SALES_ROLES:
-        overrides = tenant_settings.get_setting(tenant_id, "sales_module_access", {}) or {}
+        overrides = tenant_settings.get_setting(tenant_id, "sales_module_access", {}, use_cache=use_cache) or {}
         for key in enabled:
             enabled[key] = enabled[key] and overrides.get(key, key != "reports")
         enabled["teams"] = False
+        for key, feature in features.FEATURES.items():
+            if feature.parent_key:
+                enabled[key] = enabled[key] and enabled[feature.parent_key]
     elif role == "Admissions":
-        overrides = tenant_settings.get_setting(tenant_id, "admissions_module_access", {}) or {}
+        overrides = tenant_settings.get_setting(tenant_id, "admissions_module_access", {}, use_cache=use_cache) or {}
         for key, allowed in overrides.items():
             feature = features.FEATURES.get(key)
             if feature and not feature.locked:
                 enabled[key] = enabled[key] and allowed
+        enabled["teams"] = False
         for key, feature in features.FEATURES.items():
             if feature.parent_key:
                 enabled[key] = enabled[key] and enabled[feature.parent_key]

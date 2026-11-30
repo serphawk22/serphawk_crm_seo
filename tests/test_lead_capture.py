@@ -277,6 +277,22 @@ class LeadCapture(TenantIsolationBase):
         self.assertNotIn("private-key", r.text)
         self.assertEqual(self.signed("GET", "/internal/lead-capture/config", host="serphawk.in").status_code, 404)
 
+    def test_prelogin_brand_advertises_only_the_verified_company_published_form(self):
+        path = "/internal/company-brand"
+        published = self.signed("GET", path)
+        self.assertTrue(published.json()["lead_form_available"])
+        self.assertNotIn("lead_form_published", published.json())
+        self.assertNotIn("revision", published.json())
+        with Session(S.ENGINE) as session:
+            tenant_settings.update_settings(session, 2, {"lead_form_published": None, "lead_form_draft": default_form()})
+        self.assertFalse(self.signed("GET", path).json()["lead_form_available"])
+        self.assertTrue(self.signed("GET", path, host="scmhb.serphawk.in").json()["lead_form_available"])
+        with Session(S.ENGINE) as session:
+            tenant_settings.update_settings(session, 2, {"lead_form_published": {**default_form(), "revision": self.revision}})
+            features.set_features(session, 2, {"public_lead_pages": False})
+        self.assertFalse(self.signed("GET", path).json()["lead_form_available"])
+        self.assertEqual(self.signed("GET", path, host="serphawk.in").json(), {"company": False})
+
     def test_enforced_host_context_and_changed_body_rejected(self):
         self.assertEqual(self.client.get("/leads", headers={**self.as_tenant(2), "x-test-unsigned": "1"}).status_code, 403)
         self.assertEqual(self.client.get("/health", headers={"x-test-unsigned": "1"}).status_code, 200)

@@ -117,25 +117,26 @@ const defaultSidebarSections: SidebarSection[] = [
   {
     id: "section-home",
     heading: null,
-  items: [
-      { id: "item-dashboard-b2c", name: "Dashboard", icon: "LayoutDashboard", href: "/dashboard-b2c", roles: ["Admin", "Employee", "SalesManager", "Sales", "Demo"] },
-      { id: "item-command-center", name: "Dashboard", icon: "LayoutDashboard", href: "/command-center", roles: ["Admin", "SalesManager", "Sales", "Demo"] },
-      { id: "item-work-queue", name: "My Work Queue", icon: "LayoutList", href: "/work-queue", roles: ["Admin", "Demo", "SalesManager", "Employee", "ProjectMember", "Intern", "Developer"] },
-      { id: "item-notifications", name: "Notifications", icon: "Bell", href: "/notifications", roles: ["Admin", "Demo", "SalesManager", "Employee"] },
-      { id: "item-messages", name: "Messages", icon: "MessageCircle", href: "/messages", roles: ["Admin", "Demo", "SalesManager", "Employee", "Sales"] },
-      { id: "item-inbox", name: "Inbox", icon: "Inbox", href: "/inbox", roles: ["Admin", "Demo", "SalesManager", "Employee"] },
+    items: [
+      { id: "item-dashboard-b2c", name: "Dashboard", icon: "LayoutDashboard", href: "/dashboard-b2c", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
+      { id: "item-command-center", name: "Dashboard", icon: "LayoutDashboard", href: "/command-center", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo"] },
+      { id: "item-dashboard", name: "Command Center", icon: "LayoutDashboard", href: "/legacy-command-center", roles: ["Admin", "Employee", "Client", "Intern", "SalesManager", "Sales", "Demo"] },
+      { id: "item-work-queue", name: "My Work Queue", icon: "LayoutList", href: "/work-queue", roles: ["Admin", "Demo", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Intern", "Developer"] },
+      { id: "item-notifications", name: "Notifications", icon: "Bell", href: "/notifications", roles: ["Admin", "Demo", "SalesManager", "Sales", "Employee", "Admissions"] },
+      { id: "item-messages", name: "Messages", icon: "MessageCircle", href: "/messages", roles: ["Admin", "Demo", "SalesManager", "Employee", "Sales", "Admissions"] },
+      { id: "item-inbox", name: "Inbox", icon: "Inbox", href: "/inbox", roles: ["Admin", "Demo", "SalesManager", "Sales", "Employee", "Admissions"] },
       { id: "item-followups", name: "Follow-ups", icon: "CalendarClock", href: "/follow-ups", roles: ["Admin", "Demo", "SalesManager", "Employee", "Sales", "Admissions"] },
-      { id: "item-blogs", name: "Blogs & Knowledge Hub", icon: "BookOpen", href: "/blogs", roles: ["Admin", "Demo", "SalesManager", "Employee", "Sales", "ProjectMember", "Intern", "Client", "Developer"] },
+      { id: "item-blogs", name: "Blogs & Knowledge Hub", icon: "BookOpen", href: "/blogs", roles: ["Admin", "Demo", "SalesManager", "Employee", "Sales", "Admissions", "ProjectMember", "Intern", "Client", "Developer"] },
     ],
   },
   {
     id: "section-crm",
     heading: "CRM",
     items: [
-      { id: "item-leads", name: "Leads", icon: "Radar", href: "/leads", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-temp-leads", name: "Temporary Leads", icon: "Sparkles", href: "/temp-leads", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-contacts", name: "Contacts", icon: "Users", href: "/contacts", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-clients", name: "Clients", icon: "CheckCircle", href: "/clients", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-leads", name: "Leads", icon: "Radar", href: "/leads", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-temp-leads", name: "Temporary Leads", icon: "Sparkles", href: "/temp-leads", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-contacts", name: "Contacts", icon: "Users", href: "/contacts", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-clients", name: "Clients", icon: "CheckCircle", href: "/clients", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
       { id: "item-deleted-records", name: "Deleted Records", icon: "Archive", href: "/deleted-records", roles: ["Admin", "SalesManager", "Demo"] },
     ],
   },
@@ -143,11 +144,11 @@ const defaultSidebarSections: SidebarSection[] = [
     id: "section-projects",
     heading: "PROJECTS & ACTIVITIES",
     items: [
-      { id: "item-projects", name: "Projects", icon: "FolderOpen", href: "/projects", roles: ["Admin", "Employee", "Intern", "ProjectMember", "Demo"] },
-      { id: "item-task-sheet", name: "Task Sheet", icon: "FileBarChart2", href: "/task-sheet", roles: ["Admin", "Employee", "SalesManager", "ProjectMember", "Intern", "Demo"] },
-      { id: "item-reports", name: "Reports", icon: "BarChart2", href: "/reports", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-meetings", name: "Meetings", icon: "Calendar", href: "/meetings", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-calls", name: "Calls", icon: "Phone", href: "/calls", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-projects", name: "Projects", icon: "FolderOpen", href: "/projects", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Demo"] },
+      { id: "item-task-sheet", name: "Task Sheet", icon: "FileBarChart2", href: "/task-sheet", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "ProjectMember", "Intern", "Demo"] },
+      { id: "item-reports", name: "Reports", icon: "BarChart2", href: "/reports", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-meetings", name: "Meetings", icon: "Calendar", href: "/meetings", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-calls", name: "Calls", icon: "Phone", href: "/calls", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
     ],
   },
   {
@@ -155,7 +156,7 @@ const defaultSidebarSections: SidebarSection[] = [
     heading: "TEAMS",
     items: [
       { id: "item-teams", name: "Team Directory", icon: "Users", href: "/teams", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-leaderboard", name: "Leaderboard", icon: "Trophy", href: "/admin/leaderboard", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-leaderboard", name: "Leaderboard", icon: "Trophy", href: "/admin/leaderboard", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
     ],
   },
   {
@@ -163,12 +164,12 @@ const defaultSidebarSections: SidebarSection[] = [
     heading: "INSTITUTE",
     items: [
       { id: "item-admissions", name: "Admissions", icon: "GraduationCap", href: "/admissions", roles: ["Admin", "Admissions", "Demo"] },
-      { id: "item-students", name: "Students", icon: "GraduationCap", href: "/students", roles: ["Admin", "Employee", "SalesManager", "Sales", "Demo"] },
-      { id: "item-courses", name: "Courses", icon: "BookOpen", href: "/courses", roles: ["Admin", "Employee", "SalesManager", "Sales", "Demo"] },
-      { id: "item-batches", name: "Batches", icon: "Users", href: "/batches", roles: ["Admin", "Employee", "Instructor", "SalesManager", "Demo"] },
+      { id: "item-students", name: "Students", icon: "GraduationCap", href: "/students", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
+      { id: "item-courses", name: "Courses", icon: "BookOpen", href: "/courses", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
+      { id: "item-batches", name: "Batches", icon: "Users", href: "/batches", roles: ["Admin", "Employee", "Instructor", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-instructors", name: "Instructors", icon: "Users", href: "/instructors", roles: ["Admin", "Employee", "Demo"] },
-      { id: "item-enrollments", name: "Enrollments & Fees", icon: "FileText", href: "/enrollments", roles: ["Admin", "Employee", "SalesManager", "Demo"] },
-      { id: "item-schedule", name: "Important Dates", icon: "CalendarClock", href: "/schedule", roles: ["Admin", "Employee", "SalesManager", "Sales", "Demo"] },
+      { id: "item-enrollments", name: "Enrollments & Fees", icon: "FileText", href: "/enrollments", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
+      { id: "item-schedule", name: "Important Dates", icon: "CalendarClock", href: "/schedule", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-institute-analytics", name: "My Analytics", icon: "BarChart2", href: "/institute-analytics", roles: ["Admin", "Demo"] },
     ],
   },
@@ -178,30 +179,30 @@ const defaultSidebarSections: SidebarSection[] = [
     items: [
       { id: "item-revenue", name: "Revenue Dashboard", icon: "TrendingUp", href: "/revenue", roles: ["Admin"] },
       { id: "item-business-costs", name: "Business Costs", icon: "IndianRupee", href: "/business-costs", roles: ["Admin"] },
-      { id: "item-website-leads", name: "Website leads", icon: "Globe", href: "/website-leads", roles: ["Admin", "SalesManager", "Employee", "Sales"] },
-      { id: "item-lead-sources", name: "Lead Sources", icon: "Zap", href: "/lead-sources", roles: ["Admin", "SalesManager", "Employee", "Sales"] },
-      { id: "item-lead-source-analytics", name: "Lead Source Analytics", icon: "BarChart2", href: "/lead-source-analytics", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-website-leads", name: "Website leads", icon: "Globe", href: "/website-leads", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions"] },
+      { id: "item-lead-sources", name: "Lead Sources", icon: "Zap", href: "/lead-sources", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions", "Demo"] },
+      { id: "item-lead-source-analytics", name: "Lead Source Analytics", icon: "BarChart2", href: "/lead-source-analytics", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
       { id: "item-ownership", name: "Ownership", icon: "Users", href: "/ownership", roles: ["Admin"] },
-      { id: "item-dropped-clients", name: "Dropped Clients", icon: "Users", href: "/dropped-clients", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-dropped-clients", name: "Dropped Clients", icon: "Users", href: "/dropped-clients", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
     ],
   },
   {
     id: "section-ai-agents",
     heading: "AI AGENTS",
     items: [
-      { id: "item-email-agent", name: "Email Agent", icon: "Mail", href: "/email-agent", roles: ["Admin", "Demo", "SalesManager", "Employee"] },
+      { id: "item-email-agent", name: "Email Agent", icon: "Mail", href: "/email-agent", roles: ["Admin", "Demo", "SalesManager", "Sales", "Employee", "Admissions"] },
     ],
   },
   {
     id: "section-inventory",
     heading: "INVENTORY",
     items: [
-      { id: "item-inventory", name: "Inventory", icon: "Package", href: "/inventory", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-products", name: "Product Catalog", icon: "Package", href: "/products", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-orders", name: "Orders", icon: "ShoppingCart", href: "/orders", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-billing", name: "Billing", icon: "FileText", href: "/billing", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-invoices", name: "Invoices", icon: "FileText", href: "/invoices", roles: ["Admin", "SalesManager", "Demo"] },
-      { id: "item-proposals", name: "Proposals", icon: "FileEdit", href: "/proposals", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-inventory", name: "Inventory", icon: "Package", href: "/inventory", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo"] },
+      { id: "item-products", name: "Product Catalog", icon: "Package", href: "/products", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo"] },
+      { id: "item-orders", name: "Orders", icon: "ShoppingCart", href: "/orders", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo"] },
+      { id: "item-billing", name: "Billing", icon: "FileText", href: "/billing", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-invoices", name: "Invoices", icon: "FileText", href: "/invoices", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+      { id: "item-proposals", name: "Proposals", icon: "FileEdit", href: "/proposals", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
       { id: "item-marketplace", name: "Marketplace", icon: "ShoppingBag", href: "/admin/marketplace", roles: ["Admin", "SalesManager", "Demo"] },
       { id: "item-storefront", name: "Storefront & Shop", icon: "ShoppingBag", href: "/shop", roles: ["Admin", "SalesManager", "Demo", "Client", "Employee", "Sales", "ProjectMember"] },
     ],
@@ -211,21 +212,21 @@ const defaultSidebarSections: SidebarSection[] = [
     heading: "SUPPORT",
     items: [
       { id: "item-product-guide", name: "Product Overview", icon: "BookOpen", href: "/product-guide", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo", "Intern", "Admissions"] },
-      { id: "item-support-sh", name: "Support @SH", icon: "HeadphonesIcon", href: "/support/helpdesk", roles: ["Admin", "SalesManager", "Sales", "Employee", "ProjectMember", "Demo"] },
-      { id: "item-cases", name: "Cases", icon: "HeadphonesIcon", href: "/support/cases", roles: ["Admin", "SalesManager", "Employee", "ProjectMember", "Demo"] },
-      { id: "item-solutions", name: "Solutions", icon: "BookOpen", href: "/support/solutions", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-support-sh", name: "Support @SH", icon: "HeadphonesIcon", href: "/support/helpdesk", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Demo"] },
+      { id: "item-cases", name: "Cases", icon: "HeadphonesIcon", href: "/support/cases", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "ProjectMember", "Demo"] },
+      { id: "item-solutions", name: "Solutions", icon: "BookOpen", href: "/support/solutions", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
     ],
   },
   {
     id: "section-system",
     heading: "SYSTEM",
     items: [
-      { id: "item-import", name: "Import Data", icon: "FileBarChart2", href: "/import", roles: ["Admin", "SalesManager", "Demo"] },
+      { id: "item-import", name: "Import Data", icon: "FileBarChart2", href: "/import", roles: ["Admin", "SalesManager", "Sales", "Employee", "Demo"] },
       { id: "item-api-intelligence", name: "API Intelligence", icon: "Activity", href: "/admin/api-intelligence", roles: ["Admin", "SuperAdmin"] },
       { id: "item-demo-accounts", name: "Demo Account Data", icon: "Users", href: "/admin/telemetry", roles: ["Admin", "SuperAdmin"] },
       { id: "item-client-management", name: "Client Management", icon: "Building2", href: "/superadmin/clients", roles: ["SuperAdmin"] },
       { id: "item-client-requests", name: "Client Requests", icon: "Inbox", href: "/superadmin/requests", roles: ["SuperAdmin"] },
-      { id: "item-branding", name: "Profile & Settings", icon: "Settings", href: "/settings", roles: ["Admin", "SuperAdmin", "SalesManager", "Sales", "Employee", "Demo", "Intern", "ProjectMember", "Developer"] },
+      { id: "item-branding", name: "Profile & Settings", icon: "Settings", href: "/settings", roles: ["Admin", "SuperAdmin", "SalesManager", "Sales", "Employee", "Admissions", "Demo", "Intern", "ProjectMember", "Developer"] },
       { id: "item-customization-requests", name: "Customization Requests", icon: "Lightbulb", href: "/requests", roles: ["Admin"] },
     ],
   },
@@ -265,7 +266,7 @@ interface SortableSectionProps {
 
 function SortableSection({ section, role, pathname, collapsed, isEditMode, onRenameSection, onRenameItem, unreadCount, inboxUnread, chatUnread = 0, favourites, onToggleFavourite, searchQuery, isOpen, onToggleSection }: SortableSectionProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: section.id, disabled: !isEditMode || collapsed });
-  const { setMobileOpen } = useSidebar();
+  const { setMobileOpen } = typeof useSidebar === "function" ? useSidebar() : { setMobileOpen: () => {} };
   const { t } = useLanguage();
   const { hasFeature, isOn } = useTenantConfig();
   const itemLabel = (item: SidebarItem) => {
@@ -298,13 +299,13 @@ function SortableSection({ section, role, pathname, collapsed, isEditMode, onRen
 
   const visibleItems = section.items
     .filter((item: SidebarItem) => item.id !== "item-dashboard")
-    .filter((item: SidebarItem) => (role === 'SuperAdmin' || item.roles.includes(role)) && !(item.id === 'item-reports' && !['Admin', 'SuperAdmin', 'SalesManager'].includes(role)))
+    .filter((item: SidebarItem) => (role === 'SuperAdmin' || item.roles.includes(role)) && !(item.id === 'item-reports' && !['Admin', 'SuperAdmin', 'Demo', 'SalesManager', 'Sales', 'Employee', 'Admissions'].includes(role)))
     .filter((item: SidebarItem) => (role === 'SuperAdmin' && isPlatformManagementPage(item.href)) || hasFeature(ITEM_FEATURE[item.id]))
     .filter((item: SidebarItem) => !ITEM_ADDON[item.id] || isOn(ITEM_ADDON[item.id]))
     .filter((item: SidebarItem) => item.id !== "item-dashboard-b2c" || isOn("institute"))
     .filter((item: SidebarItem) => !searchQuery || item.name.toLowerCase().includes(searchQuery.toLowerCase()))
-    // a company gets the rich follow-up board with calendar view, availability & blackout slots
-    .map((item: SidebarItem) => (item.id === "item-followups" ? { ...item, href: "/follow-ups" } : item));
+    // a company gets the rich follow-up board when enabled, falling back cleanly to /followups when followup_board is switched off
+    .map((item: SidebarItem) => (item.id === "item-followups" ? { ...item, href: hasFeature("followup_board") ? "/follow-ups" : "/followups" } : item));
 
   if (visibleItems.length === 0) return null;
 

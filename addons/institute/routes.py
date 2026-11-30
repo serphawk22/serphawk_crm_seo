@@ -708,12 +708,13 @@ def update_lead_stage(lead_id: int, body: LeadStatusRequest, session: Session = 
     actor = _require_roles(session, _LEAD_SCHEDULE_ROLES)
     lead = session.get(Lead, lead_id)
     _require_lead_schedule_access(lead, actor)
-    if body.status not in LEAD_STAGES:
-        raise HTTPException(status_code=422, detail=f"Status must be one of: {', '.join(LEAD_STAGES)}")
-    if body.status == "Converted" and not (lead.is_converted or lead.converted_student_id):
-        raise HTTPException(status_code=422, detail="Enroll the lead as a student to mark it Converted")
-    lead.status = body.status
-    if body.status == "Lost":
+    new_status = (body.status or "").strip()
+    if not new_status:
+        raise HTTPException(status_code=422, detail="Status cannot be empty")
+    lead.status = new_status
+    if new_status.lower() == "converted" and not lead.is_converted:
+        lead.is_converted = True
+    if new_status == "Lost":
         now = _utcnow()
         for fu in session.exec(select(LeadFollowUp).where(LeadFollowUp.lead_id == lead_id, LeadFollowUp.status == "Pending")).all():
             fu.status = "Cancelled"
@@ -1575,7 +1576,7 @@ class SessionProgressRequest(BaseModel):
 
 @router.get("/courses")
 def get_courses(session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern"])
+    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern", "Admissions"])
     courses = session.exec(select(Course).order_by(Course.created_at.desc())).all()
     if not courses:
         return {"courses": []}
@@ -1626,7 +1627,7 @@ def create_course(body: CourseCreateRequest, session: Session = Depends(get_sess
 
 @router.get("/courses/{course_id}")
 def get_course(course_id: int, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern"])
+    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern", "Admissions"])
     course = session.get(Course, course_id)
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
@@ -1959,7 +1960,7 @@ def submit_instructor_feedback(instructor_id: int, body: InstructorFeedbackReque
 
 @router.get("/batches")
 def get_batches(course_id: Optional[int] = None, instructor_id: Optional[int] = None, status: Optional[str] = None, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Demo", "Admissions"])
     query = select(Batch)
     if actor.role == "Instructor":
         instructor = session.exec(select(Instructor).where(Instructor.user_id == actor.id)).first()
@@ -2060,7 +2061,7 @@ def create_batch(body: BatchCreateRequest, session: Session = Depends(get_sessio
 
 @router.get("/batches/{batch_id}")
 def get_batch(batch_id: int, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Demo", "Admissions"])
     batch = session.get(Batch, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
@@ -2441,7 +2442,7 @@ class PaymentReminderRequest(BaseModel):
 @router.post("/students/{student_id}/payment-reminder")
 def create_payment_reminder(student_id: int, body: PaymentReminderRequest, session: Session = Depends(get_session)):
     """Log a payment reminder call for a student (salesperson use)."""
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo", "Admissions"])
     student = session.get(Student, student_id)
     if not student or (student.tenant_id and actor.role != "SuperAdmin" and student.tenant_id != actor.tenant_id):
         raise HTTPException(status_code=404, detail="Student not found")
@@ -2481,7 +2482,7 @@ def create_payment_reminder(student_id: int, body: PaymentReminderRequest, sessi
 
 @router.get("/students/{student_id}/notes")
 def get_student_notes(student_id: int, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     student = session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -2492,7 +2493,7 @@ def get_student_notes(student_id: int, session: Session = Depends(get_session)):
 
 @router.post("/students/{student_id}/notes")
 def create_student_note(student_id: int, body: StudentNoteRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     student = session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -2509,7 +2510,7 @@ def create_student_note(student_id: int, body: StudentNoteRequest, session: Sess
 
 @router.get("/students/{student_id}/files")
 def get_student_files(student_id: int, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     student = session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -2522,7 +2523,7 @@ def get_student_files(student_id: int, session: Session = Depends(get_session)):
 async def upload_student_file(student_id: int, file: UploadFile = File(...), description: str = Form(""), session: Session = Depends(get_session)):
     import os
     import uuid
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     student = session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -2556,7 +2557,7 @@ async def upload_student_file(student_id: int, file: UploadFile = File(...), des
 def download_student_file(upload_id: int, session: Session = Depends(get_session)):
     import os
     from fastapi.responses import FileResponse
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     record = session.get(StudentUpload, upload_id)
     if not record:
         raise HTTPException(status_code=404, detail="File not found")
@@ -2573,7 +2574,7 @@ def download_student_file(upload_id: int, session: Session = Depends(get_session
 
 @router.get("/enrollments")
 def get_enrollments(batch_id: Optional[int] = None, student_id: Optional[int] = None, course_id: Optional[int] = None, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo", "Student"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo", "Student", "Admissions"])
     actor_role = _normalize_role(actor.role)
     query = select(Enrollment)
     if actor_role == "Student":
@@ -2581,6 +2582,8 @@ def get_enrollments(batch_id: Optional[int] = None, student_id: Optional[int] = 
         if not student_profile:
             raise HTTPException(status_code=404, detail="Student profile is not linked to this login")
         query = query.where(Enrollment.student_id == student_profile)
+    elif actor_role == "Admissions":
+        query = query.where(Enrollment.student_id.in_(select(Student.id).where(Student.admissions_assignee_id == actor.id)))
     elif actor_role in ("SalesManager", "Employee", "Sales", "Demo"):
         assigned_student_ids = select(Student.id).where(
             or_(
@@ -2618,7 +2621,7 @@ def get_enrollments(batch_id: Optional[int] = None, student_id: Optional[int] = 
 
 @router.post("/enrollments")
 def create_enrollment(body: EnrollmentCreateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo", "Admissions"])
     import random, string
     student = session.get(Student, body.student_id)
     batch = session.get(Batch, body.batch_id)
@@ -2680,7 +2683,7 @@ def create_enrollment(body: EnrollmentCreateRequest, session: Session = Depends(
 
 @router.patch("/enrollments/{enrollment_id}")
 def update_enrollment(enrollment_id: int, body: EnrollmentUpdateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo", "Admissions"])
     enrollment = session.get(Enrollment, enrollment_id)
     if not enrollment:
         raise HTTPException(status_code=404, detail="Enrollment not found")
