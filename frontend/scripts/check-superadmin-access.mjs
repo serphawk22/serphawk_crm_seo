@@ -225,10 +225,10 @@ test('client deletion requires the selected workspace name before sending DELETE
   assert.equal(deleted, true);
 });
 
-test('module counters exclude every feature with a parent, including sales sections', () => {
+test('module counters exclude legacy dashboard and every feature with a parent, including sales sections', () => {
   const h = harness();
   const { countModules } = compile('src/app/superadmin/clients/shared.tsx', h.imports);
   const catalog = [{ key: 'dashboard' }, { key: 'dashboard_b2c' }, { key: 'dashboard_revenue', parent_key: 'dashboard' }, { key: 'sales' }, { key: 'sales_stage', parent_key: 'sales' }];
-  assert.equal(countModules(catalog), 3);
-  assert.equal(countModules(catalog, { dashboard: true, dashboard_revenue: true, sales_stage: true }), 1);
+  assert.equal(countModules(catalog), 2);
+  assert.equal(countModules(catalog, { dashboard: true, dashboard_b2c: true, dashboard_revenue: true, sales_stage: true }), 1);
 });

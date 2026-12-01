@@ -298,6 +298,7 @@ function SortableSection({ section, role, pathname, collapsed, isEditMode, onRen
   };
 
   const visibleItems = section.items
+    .filter((item: SidebarItem) => item.id !== "item-dashboard")
     .filter((item: SidebarItem) => (role === 'SuperAdmin' || item.roles.includes(role)) && !(item.id === 'item-reports' && !['Admin', 'SuperAdmin', 'Demo', 'SalesManager', 'Sales', 'Employee', 'Admissions'].includes(role)))
     .filter((item: SidebarItem) => (role === 'SuperAdmin' && isPlatformManagementPage(item.href)) || hasFeature(ITEM_FEATURE[item.id]))
     .filter((item: SidebarItem) => !ITEM_ADDON[item.id] || isOn(ITEM_ADDON[item.id]))
@@ -781,7 +782,7 @@ function SidebarContent({ role }: SidebarProps) {
 
   const favouriteItems: SidebarItem[] = favourites
     .map(id => allItemsMap.get(id))
-    .filter((item): item is SidebarItem => Boolean(item))
+    .filter((item): item is SidebarItem => item !== undefined && item.id !== "item-dashboard")
     .filter(item => role === 'SuperAdmin' || item.roles?.includes(role))
     .filter(item => ((role === "SuperAdmin" && isPlatformManagementPage(item.href)) || hasFeature(ITEM_FEATURE[item.id])) && (!ITEM_ADDON[item.id] || isOn(ITEM_ADDON[item.id])))
     .filter(item => item.id !== "item-dashboard-b2c" || isOn("institute"))

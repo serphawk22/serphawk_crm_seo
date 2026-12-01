@@ -38,7 +38,7 @@ interface Operations {
   feeRevenue?: { name: string; revenue: number; expenses: number }[];
 }
 export interface OverviewStats {
-  revenue?: number; total?: number; pipelineValue?: number; operations?: Operations;
+  revenue?: number; wonRevenue?: number; wonCount?: number; total?: number; pipelineValue?: number; operations?: Operations;
   revenueData?: { name: string; revenue: number; expenses: number }[];
   chartLabels?: string[]; activityChart?: number[]; emailChart?: number[]; callChart?: number[];
   recentActivities?: { id: number; action: string; content?: string; createdAt?: string | null }[];
@@ -191,7 +191,7 @@ export default function OperationsDashboard({
   const leadWinRate = totalLeadsCount > 0 ? Math.round((wonLeadsCount / totalLeadsCount) * 100) : 0;
 
   // ── Executive Currency Calculations (Dynamic across All, B2B, B2C) ─────────────────
-  const b2bPaid = data.paidInvoicesValue ?? data.revenue ?? 0;
+  const b2bPaid = ((data.paidInvoicesValue ?? data.revenue ?? 0) > 0 ? (data.paidInvoicesValue ?? data.revenue ?? 0) : (data.wonRevenue ?? 0));
   const b2bInvoiced = data.totalInvoicesValue ?? b2bPaid;
   const b2bPipeline = (data.pipelineValue ?? 0) + (data.totalQuotesValue ?? 0);
   const b2bReceivables = (data.overdueInvoicesValue ?? 0) + (data.sentInvoicesValue ?? 0);
@@ -221,9 +221,11 @@ export default function OperationsDashboard({
   const kpiCards = [
     {
       visible: show("revenue", revenueModule),
-      title: viewMode === "b2c" ? "Collected Fees" : viewMode === "b2b" ? "Collected Revenue" : "Collected Cashflow",
+      title: viewMode === "b2c" ? "Collected Fees" : viewMode === "b2b" ? ((data.wonRevenue ?? 0) > 0 && (data.revenue ?? 0) === 0 ? "Won Revenue" : "Collected Revenue") : "Collected Cashflow",
       value: money(totalCollected),
-      subtitle: totalContracted > 0 ? `Booked: ${money(totalContracted)} (${collectionRatio}%)` : "Paid invoices & fees",
+      subtitle: viewMode !== "b2c" && (data.wonRevenue ?? 0) > 0
+        ? `Won: ${money(data.wonRevenue!)} (${data.wonCount ?? 0})${totalContracted > 0 ? ` • Booked: ${money(totalContracted)}` : ""}`
+        : (totalContracted > 0 ? `Booked: ${money(totalContracted)} (${collectionRatio}%)` : "Paid invoices & fees"),
       icon: DollarSign,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "bg-emerald-500/10 border-emerald-500/20",

@@ -26,7 +26,7 @@ const NON_ROLE_SECTION_SUFFIXES = [
 ];
 
 function isRoleConfigurableKey(key: string, locked?: boolean): boolean {
-  if (locked || key === "teams") return false;
+  if (locked || key === "teams" || key === "dashboard" || dashboardParent(key) === "dashboard") return false;
   return !NON_ROLE_SECTION_SUFFIXES.some((suffix) => key.endsWith(suffix));
 }
 
