@@ -26,3 +26,11 @@ ROUTERS.extend(_lead_capture_routers)
 def register(app) -> None:
     for router in ROUTERS:
         app.include_router(router)
+
+# Facilitator (meetings) add-on: its own database and registry, gated by the `facilitator` feature key.
+# Guarded so a Facilitator import error can never stop the CRM from starting.
+try:
+    from addons.facilitator import routers as _facilitator_routers
+    ROUTERS.extend(_facilitator_routers)
+except Exception as _facilitator_error:  # noqa: BLE001
+    print(f"[addons] WARNING: Facilitator add-on not loaded: {type(_facilitator_error).__name__}: {_facilitator_error}")

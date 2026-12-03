@@ -1,0 +1,23 @@
+// Copied from the Facilitator repo (packages/meetings-ui/src/index.ts) by scripts/sync-facilitator.mjs. The CRM copy is now the source of truth: edit it here (never re-run the sync script).
+export { FacilitatorProvider, useFacilitator, type FacilitatorContextValue, type FacilitatorPaths } from './provider';
+export { meetingKeys, taskKeys, useCalendarEvents, useDashboard, useMeeting, useMeetings, useOrgSettings, useTaskSummary } from './hooks';
+export { MeetingList, type MeetingListProps } from './components/MeetingList';
+export { MeetingDetail, type MeetingTab } from './components/MeetingDetail';
+export { MeetingForm, type MeetingFormProps } from './components/MeetingForm';
+export { CustomerMeetings } from './components/CustomerMeetings';
+export { JoinMeetingButton, joinState } from './components/JoinMeetingButton';
+export { MeetingStatusBadge, InviteStatusBadge, WhereLabel } from './components/badges';
+export { CompanyPicker, type PickedCompany } from './components/CompanyPicker';
+export { PeoplePicker, type FormParticipant } from './components/PeoplePicker';
+export { SearchCombobox, type ComboOption } from './components/SearchCombobox';
+export { MeetingsDashboard } from './components/MeetingsDashboard';
+export { NotesEditor } from './components/minutes/NotesEditor';
+export { MinutesPanel } from './components/minutes/MinutesPanel';
+export { TasksView, DEFAULT_TASKS_STATE, type TasksState } from './components/tasks/TasksView';
+export { TaskDialog } from './components/tasks/TaskDialog';
+export { PriorityBadge, TaskStatusBadge, DueLabel } from './components/tasks/task-badges';
+export { AiPanel } from './components/ai/AiPanel';
+export { RecordMeetingButton, RecordingBar, useRecorderState } from './components/ai/MeetingRecorder';
+export { meetingRecorder, recorderSupported, tabAudioSupported } from './lib/meeting-recorder';
+export { CustomerMeetingTimeline } from './components/customers/CustomerMeetingTimeline';
+export { ReportsView, DEFAULT_REPORTS_STATE, rangeFor, type ReportsState, type RangePreset } from './components/reports/ReportsView';

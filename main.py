@@ -2529,6 +2529,8 @@ class TaskCreateRequest(BaseModel):
     project_id: Optional[int] = None
     assigned_to: Optional[int] = None
     created_by: Optional[int] = None
+    meeting_id: Optional[str] = None
+    action_item_id: Optional[str] = None
 
 
 class TaskUpdateRequest(BaseModel):
@@ -9268,11 +9270,92 @@ def dashboard_stats(
 # ─────────────────────────────────────────────────────────────────────────────
 # Client Timeline (unified)
 # ─────────────────────────────────────────────────────────────────────────────
+def _get_facilitator_meeting_timeline(kind: str, entity_id: int) -> list[dict]:
+    """
+    Fetch Facilitator meeting events for a CRM client or lead.
+    Enforces:
+      - Valid tenant context
+      - Facilitator module entitlement
+      - Caller's Facilitator principal authentication and visible_meetings RBAC
+      - Validation of customer entity belonging to tenant
+      - Graceful fallback on any failure
+    """
+    try:
+        from modules import features
+        from modules.tenant_scope import current_tenant_id
+        tid = current_tenant_id.get()
+        if not tid or int(tid) < 1:
+            return []
+        tid = int(tid)
+        if not features.is_enabled(tid, "facilitator"):
+            return []
+
+        from addons.facilitator import context as fac_ctx, db as fdb
+        from addons.facilitator.services import reports_timeline as fac_reports_timeline
+
+        try:
+            principal = fac_ctx.resolve_principal(check_feature=True)
+        except Exception:
+            return []
+
+        if not principal or int(principal.tenant_id) != tid:
+            return []
+
+        events = []
+        with fdb.tenant_context(tid), fdb.FacSession() as fs:
+            fac_tl = fac_reports_timeline.timeline(fs, (kind, entity_id), None, 50, principal)
+            seen_ids = set()
+
+            for m in fac_tl.get("upcoming", []):
+                mid = m.get("id")
+                if not mid or mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                detail = (m.get("snippet") or {}).get("text") or m.get("outcomeNotes") or m.get("outcome") or f"Status: {m.get('status', 'SCHEDULED').title()}"
+                events.append({
+                    "type": "meeting",
+                    "id": mid,
+                    "title": f"Meeting: {m.get('title') or 'Untitled'}",
+                    "detail": detail,
+                    "date": m.get("startAt"),
+                    "link": f"/facilitator/meetings/{mid}",
+                    "status": m.get("status"),
+                    "user": (m.get("owner") or {}).get("name"),
+                })
+
+            for item in fac_tl.get("items", []):
+                if item.get("kind") == "MEETING":
+                    m = item.get("meeting", {})
+                    mid = m.get("id")
+                    if not mid or mid in seen_ids:
+                        continue
+                    seen_ids.add(mid)
+                    detail = (m.get("snippet") or {}).get("text") or m.get("outcomeNotes") or m.get("outcome") or f"Status: {m.get('status', 'COMPLETED').title()}"
+                    events.append({
+                        "type": "meeting",
+                        "id": mid,
+                        "title": f"Meeting: {m.get('title') or 'Untitled'}",
+                        "detail": detail,
+                        "date": m.get("startAt") or item.get("at"),
+                        "link": f"/facilitator/meetings/{mid}",
+                        "status": m.get("status"),
+                        "user": (m.get("owner") or {}).get("name"),
+                    })
+        return events
+    except Exception as exc:
+        print(f"[timeline] Warning: could not load facilitator meetings for {kind}:{entity_id}: {exc}")
+        return []
+
+
 @app.get("/clients/{client_id}/timeline")
 def client_timeline(client_id: int, session: Session = Depends(get_session)):
     """Unified timeline: activities, emails, calls, invoices, milestones, files."""
     cp = session.get(ClientProfile, client_id)
     if not cp:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    tid = current_tenant_id.get()
+    if tid is not None and getattr(cp, "tenant_id", None) not in (None, tid):
         raise HTTPException(status_code=404, detail="Client not found")
 
     events: list[dict] = []
@@ -9338,6 +9421,9 @@ def client_timeline(client_id: int, session: Session = Depends(get_session)):
             "detail": f.description or "",
             "date": f.created_at.isoformat() if f.created_at else None,
         })
+
+    # Facilitator Meetings (Ticket 9)
+    events.extend(_get_facilitator_meeting_timeline("client", client_id))
 
     # Sort newest first
     events.sort(key=lambda x: x["date"] or "", reverse=True)
@@ -9756,6 +9842,8 @@ def _task_dict(t: Task, session: Session) -> dict:
         "assignee_name": assignee.name if assignee else None,
         "created_by": t.created_by,
         "creator_name": creator.name if creator else None,
+        "meeting_id": getattr(t, "meeting_id", None),
+        "action_item_id": getattr(t, "action_item_id", None),
         "created_at": t.created_at.isoformat(),
         "updated_at": t.updated_at.isoformat(),
         "student_id": t.student_id,
@@ -9800,34 +9888,14 @@ def list_tasks(
 
 @app.post("/tasks")
 def create_task(body: TaskCreateRequest, session: Session = Depends(get_session)):
-    data = body.model_dump()
-    data["status"] = _normalize_task_status(data.get("status"))
-    t = Task(**data)
-    session.add(t)
-    session.commit()
-    session.refresh(t)
-    # Notify assigned user
-    if t.assigned_to:
-        notif = Notification(
-            user_id=t.assigned_to,
-            title="New Task Assigned",
-            message=f"You have been assigned: {t.title}",
-            type="info",
-            link="/tasks",
-        )
-        session.add(notif)
-        session.commit()
-
-    # ── WHATSAPP NOTIFICATION ──
-    try:
-        from modules.whatsapp import send_ai_polished_whatsapp_message
-        base_url = "https://crm-seo.allytechcourses.com"
-        send_ai_polished_whatsapp_message(
-            "New Task Created", _task_dict(t, session), f"{base_url}/tasks")
-    except Exception as e:
-        print("WhatsApp Error:", e)
-
-    return {"task": _task_dict(t, session)}
+    from modules.crm_tasks import create_crm_task
+    result = create_crm_task(
+        body.model_dump(),
+        session=session,
+        actor_user_id=current_salesperson_id.get(),
+        tenant_id=current_tenant_id.get(),
+    )
+    return {"task": result["task"]}
 
 
 @app.get("/tasks/{task_id}")
@@ -10010,6 +10078,8 @@ def list_task_sheet_entries(
         user_id = me.id
     q = select(TaskSheetEntry).order_by(
         TaskSheetEntry.work_date.desc(), TaskSheetEntry.updated_at.desc())
+    if tid := current_tenant_id.get():
+        q = q.where(TaskSheetEntry.tenant_id == tid)
     if user_id:
         q = q.where(TaskSheetEntry.user_id == user_id)
     if status and status != "all":
@@ -10172,6 +10242,40 @@ def get_today_activity_for_task_sheet(
     except Exception:
         pass
 
+    # 6. Facilitator meetings & tasks today
+    fac_meets_today = []
+    fac_tasks_today = []
+    try:
+        from modules import features
+        if tenant_id and features.is_enabled(int(tenant_id), "facilitator"):
+            from addons.facilitator import db as fdb
+            from addons.facilitator.models import FacMeeting, FacTask
+            with fdb.tenant_context(int(tenant_id)), fdb.FacSession() as fs:
+                all_fac_meets = fs.exec(
+                    select(FacMeeting).where(
+                        FacMeeting.tenant_id == int(tenant_id),
+                        FacMeeting.owner_user_id == target_uid,
+                        FacMeeting.deleted_at.is_(None),
+                    )
+                ).all()
+                fac_meets_today = [
+                    fm for fm in all_fac_meets
+                    if fm.start_at and (start_dt <= _as_naive_utc(fm.start_at) <= end_dt)
+                ]
+                all_fac_tasks = fs.exec(
+                    select(FacTask).where(
+                        FacTask.tenant_id == int(tenant_id),
+                        or_(FacTask.assignee_user_id == target_uid, FacTask.created_by_user_id == target_uid),
+                        FacTask.deleted_at.is_(None),
+                    )
+                ).all()
+                fac_tasks_today = [
+                    ft for ft in all_fac_tasks
+                    if ft.created_at and (start_dt <= _as_naive_utc(ft.created_at) <= end_dt)
+                ]
+    except Exception:
+        pass
+
     summary_bullets = []
     proof_bullets = []
 
@@ -10187,6 +10291,18 @@ def get_today_activity_for_task_sheet(
         summary_bullets.append(f"Conducted {len(today_meets)} meeting(s) & demos: {', '.join(meet_titles[:3])}")
         for m in today_meets:
             proof_bullets.append(f"Meeting: '{m.title}' ({m.meeting_type or 'Meeting'}) - Outcome: {m.outcome or m.status}")
+
+    if fac_meets_today:
+        fm_titles = [fm.title or "Facilitator Meeting" for fm in fac_meets_today]
+        summary_bullets.append(f"Facilitator: {len(fac_meets_today)} meeting(s): {', '.join(fm_titles[:3])}")
+        for fm in fac_meets_today:
+            proof_bullets.append(f"Facilitator Meeting: '{fm.title}' - Status: {fm.status}")
+
+    if fac_tasks_today:
+        ft_titles = [ft.title for ft in fac_tasks_today[:4]]
+        summary_bullets.append(f"Facilitator Tasks: {len(fac_tasks_today)} task(s) ({', '.join(ft_titles)})")
+        for ft in fac_tasks_today:
+            proof_bullets.append(f"Facilitator Task: '{ft.title}' - Status: {ft.status}")
 
     if created_leads:
         lead_names = [l.company_name for l in created_leads[:5]]
@@ -15768,6 +15884,14 @@ def get_lead_activities(lead_id: int, session: Session = Depends(get_session)):
 
 @app.get("/leads/{lead_id}/timeline")
 def get_lead_timeline(lead_id: int, session: Session = Depends(get_session)):
+    lead = session.get(Lead, lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    tid = current_tenant_id.get()
+    if tid is not None and getattr(lead, "tenant_id", None) not in (None, tid):
+        raise HTTPException(status_code=404, detail="Lead not found")
+
     events: list[dict] = []
     # Activities
     for a in session.exec(select(ActivityLog).where(ActivityLog.lead_id == lead_id)).all():
@@ -15785,6 +15909,9 @@ def get_lead_timeline(lead_id: int, session: Session = Depends(get_session)):
     for c in session.exec(select(ConversationLog).where(ConversationLog.lead_id == lead_id)).all():
         events.append({"type": "conversation", "id": c.id, "title": c.title or "Conversation",
                       "detail": c.description or "", "date": c.created_at.isoformat() if c.created_at else None})
+
+    # Facilitator Meetings (Ticket 9)
+    events.extend(_get_facilitator_meeting_timeline("lead", lead_id))
 
     events.sort(key=lambda x: x["date"] or "", reverse=True)
     return {"timeline": events}

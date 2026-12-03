@@ -45,3 +45,6 @@ tinycss2>=1.2.0
 gTTS>=2.5.0
 # Email Integration — at-rest encryption for per-user app passwords (Fernet)
 cryptography>=42.0.0
+# Facilitator add-on: object storage (S3/RustFS and Google Cloud Storage) for recordings and exports
+boto3>=1.34
+google-cloud-storage>=2.14.0

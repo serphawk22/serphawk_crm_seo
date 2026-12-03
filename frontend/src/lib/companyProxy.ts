@@ -41,6 +41,10 @@ export async function companyFetch(request: NextRequest, target: string, body?: 
   for (const key of ["content-type", "content-disposition", "content-range", "accept-ranges", "retry-after", "set-cookie"]) {
     const value = response.headers.get(key); if (value) output.set(key, value);
   }
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get("location");
+    if (location) output.set("location", location);
+  }
   return new Response(response.body, { status: response.status, headers: output });
 }
 

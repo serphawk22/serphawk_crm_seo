@@ -1166,9 +1166,23 @@ class Task(SQLModel, table=True):
     project_id: Optional[int] = Field(default=None, foreign_key="projects.id")
     assigned_to: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    meeting_id: Optional[str] = Field(default=None, max_length=64, index=True)
+    action_item_id: Optional[str] = Field(default=None, max_length=64, index=True)
+    fac_task_id: Optional[str] = Field(default=None, max_length=64, index=True)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
     comments: List["TaskComment"] = Relationship(back_populates="task")
+
+    __table_args__ = (
+        Index(
+            "uq_tasks_tenant_action_item",
+            "tenant_id",
+            "action_item_id",
+            unique=True,
+            postgresql_where=text("action_item_id IS NOT NULL"),
+            sqlite_where=text("action_item_id IS NOT NULL"),
+        ),
+    )
 
 
 class TaskComment(SQLModel, table=True):
@@ -2209,6 +2223,12 @@ def create_db_and_tables():
         "ALTER TABLE stock_movements ALTER COLUMN reason TYPE VARCHAR(255)",
         "ALTER TABLE temp_leads ALTER COLUMN city TYPE VARCHAR(150)",
         "ALTER TABLE temp_leads ALTER COLUMN country TYPE VARCHAR(150)",
+        # Facilitator / AI Meeting Facilitator task linking
+        "ALTER TABLE tasks ADD COLUMN meeting_id VARCHAR(64)",
+        "ALTER TABLE tasks ADD COLUMN action_item_id VARCHAR(64)",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_meeting_id ON tasks (meeting_id)",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_action_item_id ON tasks (action_item_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_tenant_action_item ON tasks (tenant_id, action_item_id) WHERE action_item_id IS NOT NULL",
     ]
     
     import re as _re

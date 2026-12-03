@@ -35,6 +35,8 @@ import RecordEmailTab from '@/components/email/RecordEmailTab';
 import RecordFollowUpsTab from '@/components/followups/RecordFollowUpsTab';
 import LinkedContacts from '@/components/LinkedContacts';
 import LeadServicesTab from './components/tabs/LeadServicesTab';
+import { FacilitatorShell } from '@/facilitator/crm/FacilitatorShell';
+import { CustomerMeetingTimeline } from '@/facilitator/meetings-ui';
 
 // ─── Tab definitions ───────────────────────────────────────────────────────────
 const TABS = [
@@ -42,6 +44,7 @@ const TABS = [
   { key: 'contacts',       label: 'Contacts',        icon: Users           },
   { key: 'services',       label: 'Services',        icon: Sparkles        },
   { key: 'tasks',          label: 'Tasks',           icon: CheckSquare     },
+  { key: 'meetings',       label: 'Meetings',        icon: CalendarClock   },
   { key: 'timeline',       label: 'Timeline',        icon: Activity        },
   { key: 'ai_data',        label: 'AI DATA',         icon: Brain           },
   { key: 'email',          label: 'EMAIL',           icon: Mail            },
@@ -780,10 +783,11 @@ export default function LeadDetailsPage() {
 
   const visibleTabs = useMemo(() => {
     return TABS.filter(t => {
+      if (t.key === 'meetings' && !isOn('facilitator')) return false;
       if (isInstitute && (t.key === 'services' || t.key === 'ai_data')) return false;
       return true;
     });
-  }, [isInstitute]);
+  }, [isInstitute, isOn]);
 
   useEffect(() => {
     if (isInstitute && (activeTab === 'services' || activeTab === 'ai_data')) {
@@ -1218,6 +1222,11 @@ export default function LeadDetailsPage() {
                     employees={employees}
                     onRefresh={() => fetch(`${API_BASE_URL}/tasks?lead_id=${id}`).then(r => r.json()).then(d => setTasks(d.tasks || []))}
                   />
+                )}
+                {activeTab === 'meetings' && isOn('facilitator') && (
+                  <FacilitatorShell>
+                    <CustomerMeetingTimeline companyId={`lead:${id}`} />
+                  </FacilitatorShell>
                 )}
                 {activeTab === 'timeline' && (
                   <TimelineTab

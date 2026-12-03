@@ -25,6 +25,8 @@ const PAGE_MODULES: ReadonlyArray<readonly [string, string]> = [
   // institute
   ["/admissions", "institute"], ["/students", "institute"], ["/courses", "institute"], ["/batches", "institute"], ["/instructors", "institute"],
   ["/enrollments", "institute"], ["/schedule", "institute"], ["/institute-analytics", "institute"],
+  // facilitator
+  ["/facilitator", "facilitator"],
 ];
 
 /** The module a page address belongs to (the longest matching prefix wins), or null when the page is not a module. */
@@ -46,6 +48,7 @@ const LABELS: Record<string, string> = {
   billing: "Quotes & billing", invoices: "Invoices", cases: "Cases", support_sh: "Support @SH", proposals: "Proposals", marketplace: "Marketplace", support: "Solutions",
   import_data: "Import data", api_intelligence: "API Intelligence", command_center: "Dashboard B2B", dashboard_b2c: "Dashboard B2C", dashboard: "Command Center", finance_suite: "Revenue & business costs",
   lead_sources: "Lead sources", ownership: "Ownership history", dropped_clients: "Dropped clients", institute: "Institute",
+  facilitator: "AI Meeting Facilitator",
 };
 
 export function moduleLabel(key: string): string {

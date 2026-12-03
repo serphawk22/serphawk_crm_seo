@@ -212,9 +212,10 @@ def user_signature(session: Session, user_id: Optional[int]) -> str:
 
 # ── Sending ──────────────────────────────────────────────────────────────────
 def send_via(account: MailAccount, *, to: str, subject: str, body: str, tracking_id: Optional[int] = None,
-             message_id: Optional[str] = None, extra_headers: Optional[dict] = None):
+             message_id: Optional[str] = None, extra_headers: Optional[dict] = None,
+             attachments: Optional[list] = None):
     """Send one email from `account`. Raises on SMTP failure. `extra_headers` (In-Reply-To, References, Cc…)
-    are added to the message."""
+    are added to the message. `attachments` is an optional list of (filename, data, mime_type) tuples."""
     from modules.email_sender import send_email_outlook
     # send_email_outlook ignores from_name, so set a "Name <address>" From header here.
     headers = {"From": formataddr((account.from_name, account.email), charset="utf-8") if account.from_name else None,
@@ -224,7 +225,7 @@ def send_via(account: MailAccount, *, to: str, subject: str, body: str, tracking
         smtp_server=account.smtp_host, smtp_port=account.smtp_port, tracking_id=tracking_id,
         tracking_base_url=os.getenv("PUBLIC_BASE_URL"), from_name=account.from_name, reply_to=account.email,
         security=account.security, auth_user=account.auth_user, imap_server=account.imap_host,
-        imap_security=account.imap_security, extra_headers=headers,
+        imap_security=account.imap_security, extra_headers=headers, attachments=attachments,
     )
 
 
