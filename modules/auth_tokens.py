@@ -91,3 +91,36 @@ def verify_token(token: Optional[str], now: Optional[float] = None) -> Optional[
     if int(payload.get("exp", 0)) < int(now if now is not None else time.time()):
         return None
     return payload
+
+
+def sign_payload(data: dict, ttl: int = 600, now: Optional[float] = None) -> str:
+    """Sign a short-lived auxiliary payload (e.g. OAuth state or SSO handoff)."""
+    issued = int(now if now is not None else time.time())
+    payload = {**data, "iat": issued, "exp": issued + max(10, int(ttl))}
+    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
+    sig = _b64(hmac.new(_secret(), f"{_VERSION}.{body}".encode(), hashlib.sha256).digest())
+    return f"{_VERSION}.{body}.{sig}"
+
+
+def verify_payload(token: Optional[str], purpose: Optional[str] = None, now: Optional[float] = None) -> Optional[dict]:
+    """Verify a signed auxiliary payload and optionally enforce its ``purpose`` field."""
+    if not token or not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] != _VERSION:
+        return None
+    expected = hmac.new(_secret(), f"{parts[0]}.{parts[1]}".encode(), hashlib.sha256).digest()
+    try:
+        if not hmac.compare_digest(expected, _unb64(parts[2])):
+            return None
+        payload = json.loads(_unb64(parts[1]))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if int(payload.get("exp", 0)) < int(now if now is not None else time.time()):
+        return None
+    if purpose and payload.get("purpose") != purpose:
+        return None
+    return payload
+

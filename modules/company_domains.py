@@ -86,7 +86,7 @@ async def resolve_request(request):
     required = configured()
     # Provider webhooks retain their independently authenticated contracts.
     exempt = request.url.path.startswith(("/webhook/", "/voice-agent/twilio/", "/static/")) or request.url.path in {
-        "/health", "/leads/webhook", "/api/leads/webhook", "/leads/intake"}
+        "/health", "/leads/webhook", "/api/leads/webhook", "/leads/intake", "/auth/google/callback"}
     local_development = is_local_dev_request(request)
     if not host:
         if required and not exempt and not local_development:

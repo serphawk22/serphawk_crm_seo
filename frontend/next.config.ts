@@ -11,6 +11,7 @@ if (process.env.NODE_ENV !== "production") {
     "COMPANY_LOCAL_DEVELOPMENT",
     "BACKEND_URL",
     "NEXT_PUBLIC_API_BASE_URL",
+    "NEXT_PUBLIC_GOOGLE_CLIENT_ID",
   ]);
 
   if (fs.existsSync(rootEnvPath)) {

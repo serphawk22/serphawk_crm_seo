@@ -31,7 +31,7 @@ export default function EmailTrackerTab() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem("token");
+      const token = localStorage.getItem("crm_token") || localStorage.getItem("token");
       const [intRes, emailRes] = await Promise.all([
         fetch(`${API_BASE_URL}/email-integrations?user_id=${user?.id}`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${API_BASE_URL}/extracted-emails?user_id=${user?.id}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -49,7 +49,8 @@ export default function EmailTrackerTab() {
 
   const connectGoogleOAuth = () => {
     if (user?.id) {
-      window.location.href = `${API_BASE_URL}/auth/google/login?user_id=${user.id}`;
+      const originParam = typeof window !== "undefined" ? `&return_origin=${encodeURIComponent(window.location.origin)}` : "";
+      window.location.href = `${API_BASE_URL}/auth/google/login?user_id=${user.id}${originParam}`;
     }
   };
 
@@ -61,7 +62,7 @@ export default function EmailTrackerTab() {
   const syncInbox = async (integrationId: number) => {
     setSyncing(true);
     try {
-      const token = localStorage.getItem("token");
+      const token = localStorage.getItem("crm_token") || localStorage.getItem("token");
       const res = await fetch(`${API_BASE_URL}/email-integrations/${integrationId}/sync`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
@@ -80,7 +81,7 @@ export default function EmailTrackerTab() {
   const verifyEmail = async (emailId: number, action: string) => {
     setVerifyingId(emailId);
     try {
-      const token = localStorage.getItem("token");
+      const token = localStorage.getItem("crm_token") || localStorage.getItem("token");
       const res = await fetch(`${API_BASE_URL}/extracted-emails/${emailId}/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

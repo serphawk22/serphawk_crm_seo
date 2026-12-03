@@ -46,3 +46,21 @@ export function loginError(detail: unknown, fallback: string) {
   }
   return { wrongCompany: false, message: typeof detail === "string" ? detail : fallback };
 }
+
+export function postAuthDestination(role?: string | null, isNewUser?: boolean) {
+  if (isNewUser) return "/onboarding";
+  if (role === "Supplier") return "/supplier";
+  if (role === "SalesManager") return "/clients";
+  if (role === "Student") return "/learning";
+  if (role === "Instructor") return "/teaching";
+  return "/";
+}
+
+export function requiresRedirectGoogleSso(hostname?: string | null) {
+  if (!hostname) return false;
+  const host = hostname.toLowerCase();
+  if (host === COMPANY_BASE_DOMAIN || host === `www.${COMPANY_BASE_DOMAIN}` || host === "localhost" || host === "127.0.0.1") {
+    return false;
+  }
+  return host.endsWith(`.${COMPANY_BASE_DOMAIN}`) || host.endsWith(".localhost");
+}

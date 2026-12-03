@@ -154,6 +154,90 @@ class Signup(DemoBase):
         self.assertEqual(user.role, "Demo")
         self.assertTrue(self.tenant(user.tenant_id).is_trial)
 
+    def test_google_auth_validates_audience_email_verified_and_case_insensitivity(self):
+        # 1. Reject foreign client_id audience when GOOGLE_CLIENT_ID is configured
+        def fake_get_bad_aud(url, **kwargs):
+            m = mock.Mock(status_code=200)
+            if "tokeninfo" in url:
+                m.json.return_value = {"aud": "evil-client.apps.googleusercontent.com", "azp": "evil-client.apps.googleusercontent.com", "expires_in": "3599"}
+            else:
+                m.json.return_value = {"email": "gee@demo.test", "email_verified": True, "name": "Gee"}
+            return m
+
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "our-client.apps.googleusercontent.com"}), \
+             mock.patch("requests.get", side_effect=fake_get_bad_aud):
+            r_bad = self.client.post("/auth/google", json={"access_token": "foreign-tok"})
+            self.assertEqual(r_bad.status_code, 400)
+            self.assertIn("audience", r_bad.json()["detail"].lower())
+
+        # 2. Reject unverified Google email
+        def fake_get_unverified(url, **kwargs):
+            m = mock.Mock(status_code=200)
+            if "tokeninfo" in url:
+                m.json.return_value = {"aud": "our-client.apps.googleusercontent.com", "expires_in": "3599"}
+            else:
+                m.json.return_value = {"email": "unverified@demo.test", "email_verified": False, "name": "Unv"}
+            return m
+
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "our-client.apps.googleusercontent.com"}), \
+             mock.patch("requests.get", side_effect=fake_get_unverified):
+            r_unv = self.client.post("/auth/google", json={"access_token": "unv-tok"})
+            self.assertEqual(r_unv.status_code, 400)
+
+        # 3. Case-insensitive matching logs into existing user rather than creating duplicate
+        self.signup(email="MixedCase@Demo.Test")
+        def fake_get_valid(url, **kwargs):
+            m = mock.Mock(status_code=200)
+            if "tokeninfo" in url:
+                m.json.return_value = {"aud": "our-client.apps.googleusercontent.com", "expires_in": "3599"}
+            else:
+                m.json.return_value = {"email": "MIXEDCASE@demo.test", "email_verified": True, "name": "Mixed"}
+            return m
+
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "our-client.apps.googleusercontent.com"}), \
+             mock.patch("requests.get", side_effect=fake_get_valid):
+            r_ok = self.client.post("/auth/google", json={"access_token": "good-tok"})
+            self.assertEqual(r_ok.status_code, 200, r_ok.text)
+            self.assertFalse(r_ok.json()["is_new_user"])
+
+    def test_google_sso_redirect_and_single_use_handoff(self):
+        self.signup(email="sso@demo.test")
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "our-cid", "GOOGLE_CLIENT_SECRET": "our-sec"}):
+            start = self.client.get("/auth/google/sso?return_origin=https://acme.serphawk.in", follow_redirects=False)
+            self.assertIn(start.status_code, (302, 307))
+            loc = start.headers["location"]
+            self.assertIn("accounts.google.com/o/oauth2/v2/auth", loc)
+            from urllib.parse import urlparse, parse_qs
+            state = parse_qs(urlparse(loc).query)["state"][0]
+
+            tok_mock = mock.Mock(status_code=200)
+            tok_mock.json.return_value = {"access_token": "sso-access-tok"}
+            def fake_get(url, **kwargs):
+                m = mock.Mock(status_code=200)
+                if "tokeninfo" in url:
+                    m.json.return_value = {"aud": "our-cid", "expires_in": "3599"}
+                else:
+                    m.json.return_value = {"email": "sso@demo.test", "email_verified": True, "name": "SSO"}
+                return m
+
+            with mock.patch("requests.post", return_value=tok_mock), mock.patch("requests.get", side_effect=fake_get):
+                cb = self.client.get(f"/auth/google/callback?code=authcode&state={state}", follow_redirects=False)
+            self.assertIn(cb.status_code, (302, 307))
+            cb_loc = cb.headers["location"]
+            self.assertTrue(cb_loc.startswith("https://acme.serphawk.in/login?google_handoff="), cb_loc)
+            handoff = parse_qs(urlparse(cb_loc).query)["google_handoff"][0]
+
+            ex = self.client.post("/auth/google/handoff", json={"handoff": handoff})
+            self.assertEqual(ex.status_code, 200, ex.text)
+            self.assertEqual(ex.json()["user"]["email"], "sso@demo.test")
+            # Single-use replay protection
+            replay = self.client.post("/auth/google/handoff", json={"handoff": handoff})
+            self.assertEqual(replay.status_code, 400)
+
+    def test_onboarding_requires_authenticated_user(self):
+        r = self.client.post("/onboarding", json={"company": "Spoofed"}, headers={"X-Tenant-ID": "1"})
+        self.assertEqual(r.status_code, 401)
+
 
 class Listing(DemoBase):
     def test_operator_sees_every_demo_with_its_details(self):
