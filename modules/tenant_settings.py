@@ -298,13 +298,21 @@ SCHEMA: Dict[str, tuple] = {
     "invoice_logo_position": (_logo_position, None),
     # Secret a website form must send (X-API-Key) to create leads through the public intake webhook
     "lead_intake_api_key": (_str(200), None),
+    # Public online storefront settings (live inventory & stock sync for WhatsApp / Instagram / Website sharing)
+    "storefront_enabled": (_bool, None),
+    "storefront_whatsapp": (_str(50), None),
+    "storefront_instagram": (_str(200), None),
+    "storefront_title": (_str(120), None),
+    "storefront_tagline": (_str(300), None),
+    "storefront_show_out_of_stock": (_bool, None),
 }
 
 # Settings every signed-in user may read (branding and display). Everything else is admin-only.
 PUBLIC_KEYS = ("brand_name", "brand_tagline", "brand_logo_url", "primary_color", "website_url", "default_currency", "locale",
                "timezone", "default_dial_code", "home_dashboard", "lead_statuses", "deal_stages", "client_statuses",
                "voice_agent_name", "voice_agent_offer", "voice_agent_tone", "voice_agent_voice", "voice_agent_accent",
-               "auto_call_bulk_imports")
+               "auto_call_bulk_imports", "storefront_enabled", "storefront_whatsapp", "storefront_instagram",
+               "storefront_title", "storefront_tagline", "storefront_show_out_of_stock")
 
 
 def validate(patch: Dict[str, Any]) -> Dict[str, Any]:

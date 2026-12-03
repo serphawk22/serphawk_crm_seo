@@ -26,6 +26,7 @@ export function isPublicPage(path: string | null | undefined) {
     ].includes(path)
     || path.startsWith("/p/")
     || path.startsWith("/proposals/")
+    || path.startsWith("/storefront/")
   ) {
     return true;
   }

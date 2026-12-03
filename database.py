@@ -1931,6 +1931,65 @@ Index("ix_follow_ups_pending_reminder", func.coalesce(FollowUp.remind_at, Follow
       info={"manual_existing_install": True})
 
 
+def schema_fingerprint() -> str:
+    """Deterministic digest of all registered SQLModel tables, columns, lengths, and migration revision."""
+    import hashlib
+    import json as _json
+    spec = []
+    for tname in sorted(SQLModel.metadata.tables.keys()):
+        tbl = SQLModel.metadata.tables[tname]
+        cols = sorted((c.name, getattr(c.type, "length", None)) for c in tbl.columns)
+        spec.append((tname, cols))
+    payload = _json.dumps({"rev": 2, "tables": spec}, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def is_postgres_schema_current(db_engine=None) -> bool:
+    """True when PostgreSQL already has the exact schema_fingerprint() applied."""
+    target_engine = db_engine or engine
+    if target_engine.url.get_backend_name() != "postgresql":
+        return False
+    from sqlalchemy import text
+    expected = schema_fingerprint()
+    try:
+        with target_engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT fingerprint FROM app_schema_state WHERE state_key = 'schema_v1'")
+            ).first()
+            return bool(row and row[0] == expected)
+    except Exception:
+        return False
+
+
+def mark_postgres_schema_current(db_engine=None) -> None:
+    target_engine = db_engine or engine
+    if target_engine.url.get_backend_name() != "postgresql":
+        return
+    from sqlalchemy import text
+    fp = schema_fingerprint()
+    try:
+        with target_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS app_schema_state (
+                    state_key VARCHAR(64) PRIMARY KEY,
+                    fingerprint VARCHAR(128) NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """))
+            conn.execute(
+                text("""
+                    INSERT INTO app_schema_state (state_key, fingerprint, updated_at)
+                    VALUES ('schema_v1', :fp, CURRENT_TIMESTAMP)
+                    ON CONFLICT (state_key) DO UPDATE
+                    SET fingerprint = EXCLUDED.fingerprint,
+                        updated_at = CURRENT_TIMESTAMP
+                """),
+                {"fp": fp},
+            )
+    except Exception as e:
+        print(f"[startup] could not record schema state: {e}")
+
+
 def create_db_and_tables():
     """
     Create all database tables (drops existing tables first to ensure schema matches)
@@ -2147,15 +2206,36 @@ def create_db_and_tables():
         "ALTER TABLE contacts ADD COLUMN custom_fields JSON DEFAULT '{}'",
         "ALTER TABLE leads ADD COLUMN space_id INTEGER REFERENCES lead_spaces(id)",
         "CREATE INDEX IF NOT EXISTS ix_leads_space_id ON leads (space_id)",
+        "ALTER TABLE stock_movements ALTER COLUMN reason TYPE VARCHAR(255)",
+        "ALTER TABLE temp_leads ALTER COLUMN city TYPE VARCHAR(150)",
+        "ALTER TABLE temp_leads ALTER COLUMN country TYPE VARCHAR(150)",
     ]
     
+    import re as _re
+    existing_pg_cols: set = set()
+    if engine.dialect.name == "postgresql":
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(text(
+                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'"
+                )).fetchall()
+                existing_pg_cols = {(r[0], r[1]) for r in rows}
+        except Exception:
+            existing_pg_cols = set()
+
+    _add_col_re = _re.compile(r'^ALTER\s+TABLE\s+"?([a-zA-Z0-9_]+)"?\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?\b', _re.IGNORECASE)
+
     with engine.connect() as conn:
         for query in migrations:
+            if existing_pg_cols:
+                m = _add_col_re.match(query.strip())
+                if m and (m.group(1), m.group(2)) in existing_pg_cols:
+                    continue
             try:
                 conn.execute(text(query))
                 conn.commit()
             except Exception as e:
-                # Column likely already exists
+                # Column likely already exists or unsupported on dialect
                 conn.rollback()
         
     # Backfill tenant_id on marketplace_services from client_profiles
@@ -2242,6 +2322,8 @@ def create_db_and_tables():
                 session.commit()
     except Exception as e:
          print(f"Status seed note: {e}")
+
+    mark_postgres_schema_current(engine)
 
 
 

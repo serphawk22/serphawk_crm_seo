@@ -809,9 +809,9 @@ app.include_router(shop_router)
 
 @app.on_event("startup")
 def on_startup():
-    from database import engine
+    from database import engine, is_postgres_schema_current
     patch_openai()
-    if engine.url.get_backend_name() == "postgresql" and os.path.exists(".migration_done") and os.getenv("RUN_STARTUP_MIGRATIONS") != "1":
+    if engine.url.get_backend_name() == "postgresql" and os.getenv("RUN_STARTUP_MIGRATIONS") != "1" and is_postgres_schema_current(engine):
         sales_assist.ensure_postgres_schema(engine, rls_enabled=os.getenv("RLS_MODE", "off").lower() == "enforce")
         print(f"[startup] database: {engine.url.get_backend_name()} host={engine.url.host or 'local file'} name={engine.url.database} (schema migrations already applied)")
         return
@@ -22610,6 +22610,7 @@ def create_inventory_item(
         )
         session.add(sup)
         session.commit()
+        session.refresh(item)
 
     return item
 
@@ -22688,14 +22689,14 @@ def delete_inventory_item(item_id: int, session: Session = Depends(get_session))
 
 @app.get("/inventory/supplier-accounts")
 def supplier_accounts(session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "SalesManager", "Employee", "Demo"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Demo"])
     users = session.exec(select(User).where(User.tenant_id == current_tenant_id.get(), User.role == "Supplier", User.is_active == True)).all()
     return {"suppliers": [{"id": user.id, "name": user.name, "email": user.email} for user in users]}
 
 
 @app.post("/inventory/{item_id}/suppliers")
 def add_supplier(item_id: int, data: InventorySupplierCreate, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "SalesManager", "Employee", "Demo"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Demo"])
     item = session.get(InventoryItem, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -22763,7 +22764,7 @@ def delete_supplier(supplier_id: int, session: Session = Depends(get_session)):
 
 @app.put("/inventory/suppliers/{supplier_id}")
 def update_supplier(supplier_id: int, data: InventorySupplierCreate, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "SalesManager", "Employee", "Demo"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Demo"])
     s = session.get(InventorySupplier, supplier_id)
     if not s:
         raise HTTPException(status_code=404, detail="Supplier not found")

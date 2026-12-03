@@ -45,9 +45,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/showcase", destination: "/showcase/index.html" },
       { source: "/blog", destination: "/blogs" },
-      { source: "/blog/:slug*", destination: "/blogs/:slug*" },
-      { source: "/storefront", destination: "/shop" },
-      { source: "/storefront/:path*", destination: "/shop/:path*" }
+      { source: "/blog/:slug*", destination: "/blogs/:slug*" }
     ];
   },
   typescript: {

@@ -10,7 +10,8 @@ import {
   CheckCircle, AlertTriangle, Upload, Star, StarOff, MoreHorizontal,
   Lock, Shield, Key, Globe, Image as ImageIcon, Sparkles,
   ArrowLeftRight, Warehouse as WarehouseIcon,
-  ClipboardCheck, FileSpreadsheet, History, Truck, CreditCard, BarChart3, Layers, Barcode, CheckSquare, Download, Eye
+  ClipboardCheck, FileSpreadsheet, History, Truck, CreditCard, BarChart3, Layers, Barcode, CheckSquare, Download, Eye,
+  Copy, Check, Share2, ExternalLink, MessageCircle, Code2
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 
@@ -163,7 +164,17 @@ export default function InventoryPage() {
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [csvText, setCsvText] = useState("code,name,category,brand,barcode,unit,min_stock,current_stock,cost_price,selling_price\n");
   const [showBulkModal, setShowBulkModal] = useState(false);
-  const [bulkForm, setBulkForm] = useState({ category: "", brand: "", status: "", min_stock: "", cost_price: "", selling_price: "", tax_rate: "" });
+  const [bulkForm, setBulkForm] = useState({
+    category: "",
+    brand: "",
+    status: "",
+    min_stock: "",
+    cost_price: "",
+    selling_price: "",
+    tax_rate: "",
+    storefront_action: "" as "" | "publish" | "unpublish",
+    shop_badge: "",
+  });
   const [productHistoryModal, setProductHistoryModal] = useState<any | null>(null);
 
   // Phase 1 & 5: Stock Movements, Adjustments & Stock Counts
@@ -254,6 +265,23 @@ export default function InventoryPage() {
   const [isCreatingNewType, setIsCreatingNewType] = useState(false);
   const [newTypeName, setNewTypeName] = useState("");
 
+  // Public Online Storefront & Share state
+  const [storefrontConfig, setStorefrontConfig] = useState<any | null>(null);
+  const [showStorefrontModal, setShowStorefrontModal] = useState(false);
+  const [storefrontSelection, setStorefrontSelection] = useState<number[]>([]);
+  const [storefrontSearch, setStorefrontSearch] = useState("");
+  const [bulkPublishing, setBulkPublishing] = useState(false);
+  const [togglingStorefrontId, setTogglingStorefrontId] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [storefrontForm, setStorefrontForm] = useState({
+    storefront_enabled: true,
+    storefront_title: "",
+    storefront_tagline: "",
+    storefront_whatsapp: "",
+    storefront_instagram: "",
+    storefront_show_out_of_stock: true,
+  });
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("serphawk_security_unlocked");
@@ -307,16 +335,29 @@ export default function InventoryPage() {
     setLoading(true);
     try {
       const whParam = whId ? `?warehouse_id=${whId}` : "";
-      const [invRes, dashRes, whRes, accRes] = await Promise.all([
+      const [invRes, dashRes, whRes, accRes, sfRes] = await Promise.all([
         fetch(`${API_BASE_URL}/inventory${whParam}`),
         fetch(`${API_BASE_URL}/inventory/dashboard${whParam}`),
         fetch(`${API_BASE_URL}/warehouses`),
         fetch(`${API_BASE_URL}/inventory/supplier-accounts`),
+        fetch(`${API_BASE_URL}/inventory/storefront-config`),
       ]);
       if (invRes.ok) setItems((await invRes.json()).items || []);
       if (dashRes.ok) setDashboard(await dashRes.json());
       if (whRes.ok) setWarehouses((await whRes.json()).warehouses || []);
       if (accRes.ok) setSupplierAccounts((await accRes.json()).suppliers || []);
+      if (sfRes.ok) {
+        const sf = await sfRes.json();
+        setStorefrontConfig(sf);
+        setStorefrontForm({
+          storefront_enabled: sf.storefront_enabled !== false,
+          storefront_title: sf.storefront_title || "",
+          storefront_tagline: sf.storefront_tagline || "",
+          storefront_whatsapp: sf.storefront_whatsapp || "",
+          storefront_instagram: sf.storefront_instagram || "",
+          storefront_show_out_of_stock: sf.storefront_show_out_of_stock !== false,
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -464,7 +505,7 @@ export default function InventoryPage() {
         photo_url: item.photo_url || "",
         unit: item.unit || "pcs",
         min_stock: item.min_stock,
-        current_stock: item.current_stock,
+        current_stock: item.total_stock ?? item.current_stock,
         barcode: item.barcode || "",
         brand: item.brand || "",
         cost_price: item.cost_price || 0,
@@ -533,6 +574,85 @@ export default function InventoryPage() {
     if (res.ok) setProductHistoryModal(await res.json());
   };
 
+  const publicStorefrontUrl = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    const host = window.location.hostname;
+    const isLocal = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
+    if (!isLocal && storefrontConfig?.subdomain_slug && host.startsWith(`${storefrontConfig.subdomain_slug}.`)) {
+      return `${window.location.origin}/storefront`;
+    }
+    if (!isLocal && storefrontConfig?.subdomain_url) {
+      return storefrontConfig.subdomain_url;
+    }
+    const pathUrl = storefrontConfig?.path_url || "/storefront";
+    return `${window.location.origin}${pathUrl}`;
+  }, [storefrontConfig]);
+
+  const copyText = async (key: string, value: string, label = "Copied to clipboard") => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+      showToast(label, "ok");
+    } catch {
+      showToast("Could not copy text", "err");
+    }
+  };
+
+  const handleToggleItemStorefront = async (item: InventoryItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const currentlyLive = (item.tags || []).includes("shop:active");
+    setTogglingStorefrontId(item.id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/inventory/${item.id}/storefront`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          post_to_shop: !currentlyLive,
+          unit_price: item.selling_price || undefined,
+        }),
+      });
+      if (res.ok) {
+        await fetchItems();
+        showToast(
+          !currentlyLive
+            ? `"${item.name}" published to public storefront`
+            : `"${item.name}" removed from public storefront`
+        );
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || "Could not update storefront visibility", "err");
+      }
+    } catch {
+      showToast("Network error updating storefront status", "err");
+    } finally {
+      setTogglingStorefrontId(null);
+    }
+  };
+
+  const handleSaveStorefrontConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/inventory/storefront-config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(storefrontForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setStorefrontConfig(data);
+        showToast("Storefront settings saved");
+      } else {
+        showToast(data.detail || "Could not save storefront settings", "err");
+      }
+    } catch {
+      showToast("Network error saving storefront settings", "err");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCsvImport = async () => {
     if (!csvText.trim()) return;
     setSaving(true);
@@ -565,6 +685,9 @@ export default function InventoryPage() {
       if (bulkForm.cost_price !== "") payload.cost_price = parseFloat(bulkForm.cost_price);
       if (bulkForm.selling_price !== "") payload.selling_price = parseFloat(bulkForm.selling_price);
       if (bulkForm.tax_rate !== "") payload.tax_rate = parseFloat(bulkForm.tax_rate);
+      if (bulkForm.storefront_action === "publish") payload.post_to_shop = true;
+      if (bulkForm.storefront_action === "unpublish") payload.post_to_shop = false;
+      if (bulkForm.shop_badge) payload.shop_badge = bulkForm.shop_badge;
       const res = await fetch(`${API_BASE_URL}/inventory/bulk-update`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -575,8 +698,50 @@ export default function InventoryPage() {
         setSelectedItemIds([]);
         fetchItems();
         showToast("Bulk update applied");
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || "Bulk update failed", "err");
       }
     } finally { setSaving(false); }
+  };
+
+  const handleBulkStorefrontPublish = async (
+    targetIds: number[],
+    publish: boolean,
+    clearTableSelection = false
+  ) => {
+    if (targetIds.length === 0) {
+      showToast("Select at least one product first", "err");
+      return;
+    }
+    setBulkPublishing(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/inventory/storefront/bulk-publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_ids: targetIds,
+          post_to_shop: publish,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (clearTableSelection) setSelectedItemIds([]);
+        setStorefrontSelection([]);
+        await fetchItems();
+        showToast(
+          publish
+            ? `Published ${data.updated} ${data.updated === 1 ? "item" : "items"} to public storefront`
+            : `Removed ${data.updated} ${data.updated === 1 ? "item" : "items"} from public storefront`
+        );
+      } else {
+        showToast(data.detail || "Bulk publish failed", "err");
+      }
+    } catch {
+      showToast("Network error updating storefront items", "err");
+    } finally {
+      setBulkPublishing(false);
+    }
   };
 
   const handleAddSupplier = async () => {
@@ -1187,6 +1352,14 @@ export default function InventoryPage() {
               items={items.map(i => ({ id: i.id, name: i.name, code: i.code }))}
               multiDownloadUrl={`${API_BASE_URL}/inventory/pdf`}
             />
+            <button onClick={() => setShowStorefrontModal(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-all cursor-pointer">
+              <Globe className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Online Storefront</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                {storefrontConfig?.published_count ?? items.filter(i => (i.tags || []).includes("shop:active")).length} Live
+              </span>
+            </button>
             <button onClick={openCreate}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-all hover:shadow-md active:scale-95">
               <Plus className="w-4 h-4" /> {t("inventory.btn_add_item")}
@@ -1254,6 +1427,25 @@ export default function InventoryPage() {
         <>
           <div className="flex items-center justify-between px-6 py-3 bg-white dark:bg-black border-b border-slate-200 dark:border-slate-800 flex-wrap gap-3">
             <div className="flex items-center gap-3 flex-wrap">
+              {filtered.length > 0 && (
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && filtered.every(i => selectedItemIds.includes(i.id))}
+                    onChange={e => {
+                      const visibleIds = filtered.map(i => i.id);
+                      if (e.target.checked) {
+                        setSelectedItemIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                      } else {
+                        const visSet = new Set(visibleIds);
+                        setSelectedItemIds(prev => prev.filter(id => !visSet.has(id)));
+                      }
+                    }}
+                    className="w-4 h-4 rounded text-blue-600"
+                  />
+                  <span>Select All ({filtered.length})</span>
+                </label>
+              )}
               <div className="relative w-72">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                 <input type="text" placeholder="Search name, SKU, barcode, brand, tag..." value={search} onChange={e => setSearch(e.target.value)}
@@ -1268,10 +1460,39 @@ export default function InventoryPage() {
                 ))}
               </div>
               {selectedItemIds.length > 0 && (
-                <button onClick={() => setShowBulkModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-bold shadow-sm">
-                  <CheckSquare className="w-3.5 h-3.5" /> Bulk Update ({selectedItemIds.length})
-                </button>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={bulkPublishing}
+                    onClick={() => handleBulkStorefrontPublish(selectedItemIds, true, true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    {bulkPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                    <span>Publish to Storefront ({selectedItemIds.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkPublishing}
+                    onClick={() => handleBulkStorefrontPublish(selectedItemIds, false, true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-bold disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    <span>Unpublish ({selectedItemIds.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkModal(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shadow-sm cursor-pointer transition-colors"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" /> Bulk Update ({selectedItemIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItemIds([])}
+                    className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
               )}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -1284,7 +1505,68 @@ export default function InventoryPage() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto p-6">
+          <div className="flex-1 overflow-auto p-6 space-y-4">
+            {/* Live Public Storefront Share Banner */}
+            {publicStorefrontUrl && (
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-50/90 via-teal-50/70 to-blue-50/80 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-900 border border-emerald-200/80 dark:border-zinc-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                        Public Online Storefront
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Auto-Syncing Stock · {storefrontConfig?.published_count ?? items.filter(i => (i.tags || []).includes("shop:active")).length} Published
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-zinc-400 truncate font-mono mt-0.5">
+                      {publicStorefrontUrl}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => copyText("banner-url", publicStorefrontUrl, "Public storefront link copied!")}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-700 dark:text-zinc-200 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {copiedKey === "banner-url" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedKey === "banner-url" ? "Copied" : "Copy Link"}</span>
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(`Shop our live product catalog & order online: ${publicStorefrontUrl}`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-white text-xs font-bold shadow-2xs"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                  <a
+                    href={publicStorefrontUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-bold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Store</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setShowStorefrontModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Instagram / Website / Settings</span>
+                  </button>
+                </div>
+              </div>
+            )}
             {loading ? (
               <div className="flex items-center justify-center h-64">
                 <Loader2 className="animate-spin w-8 h-8 text-blue-600" />
@@ -1366,16 +1648,48 @@ export default function InventoryPage() {
                               </span>
                             )}
                           </div>
-                          {item.tags.length > 0 && (
-                            <div className="flex gap-1 mt-1.5 flex-wrap">
-                              {item.tags.map(tag => (
-                                <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-medium">{tag}</span>
-                              ))}
-                            </div>
-                          )}
+                          {(() => {
+                            const isLiveOnStore = item.tags.includes("shop:active");
+                            const userTags = item.tags.filter(
+                              tag => tag !== "shop:active" && !tag.startsWith("price:") && !tag.startsWith("badge:")
+                            );
+                            if (!isLiveOnStore && userTags.length === 0) return null;
+                            return (
+                              <div className="flex gap-1.5 mt-1.5 flex-wrap items-center">
+                                {isLiveOnStore && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
+                                    <Globe className="w-2.5 h-2.5" /> Live on Storefront
+                                  </span>
+                                )}
+                                {userTags.map(tag => (
+                                  <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-medium">{tag}</span>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={togglingStorefrontId === item.id}
+                            onClick={e => handleToggleItemStorefront(item, e)}
+                            title={(item.tags || []).includes("shop:active") ? "Published on Public Storefront (click to unpublish)" : "Publish item to Public Storefront"}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                              (item.tags || []).includes("shop:active")
+                                ? "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200"
+                                : "bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50"
+                            }`}
+                          >
+                            {togglingStorefrontId === item.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Globe className="w-3 h-3" />
+                            )}
+                            <span className="hidden sm:inline">
+                              {(item.tags || []).includes("shop:active") ? "Live" : "Publish"}
+                            </span>
+                          </button>
                           <span className="text-xs font-medium text-slate-400 mr-1">{item.suppliers.length} {item.suppliers.length !== 1 ? t("inventory.suppliers_suffix") : t("inventory.supplier_suffix")}</span>
                           <button
                             onClick={e => {
@@ -2580,7 +2894,11 @@ export default function InventoryPage() {
                       <input
                         type="checkbox"
                         checked={itemForm.post_to_shop}
-                        onChange={e => setItemForm(f => ({ ...f, post_to_shop: e.target.checked }))}
+                        onChange={e => setItemForm(f => ({
+                          ...f,
+                          post_to_shop: e.target.checked,
+                          unit_price: e.target.checked && (!f.unit_price || f.unit_price <= 0) ? (f.selling_price || 0) : f.unit_price,
+                        }))}
                         className="sr-only peer"
                       />
                       <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
@@ -3429,6 +3747,31 @@ export default function InventoryPage() {
                 <input type="number" placeholder="Selling Price" value={bulkForm.selling_price} onChange={e => setBulkForm(f => ({ ...f, selling_price: e.target.value }))}
                   className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 text-sm" />
               </div>
+              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-zinc-900 border border-emerald-200 dark:border-zinc-800 space-y-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-zinc-200 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Public Storefront Visibility</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={bulkForm.storefront_action}
+                    onChange={e => setBulkForm(f => ({ ...f, storefront_action: e.target.value as any }))}
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-semibold"
+                  >
+                    <option value="">Keep Current</option>
+                    <option value="publish">Publish All Selected</option>
+                    <option value="unpublish">Unpublish All Selected</option>
+                  </select>
+                  <select
+                    value={bulkForm.shop_badge}
+                    onChange={e => setBulkForm(f => ({ ...f, shop_badge: e.target.value }))}
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="">Keep Badge</option>
+                    {SHOP_BADGES.map(b => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+              </div>
               <div className="flex gap-3">
                 <button onClick={() => setShowBulkModal(false)} className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold">Cancel</button>
                 <button onClick={handleBulkUpdate} disabled={saving} className="flex-1 py-2 rounded-xl bg-violet-600 text-white text-sm font-bold">Apply Bulk Update</button>
@@ -3469,6 +3812,356 @@ export default function InventoryPage() {
                 ))}
               </div>
               <button onClick={() => setProductHistoryModal(null)} className="w-full py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold">Close</button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Public Online Storefront Share (WhatsApp / Instagram / Website) & Settings Modal */}
+      <AnimatePresence>
+        {showStorefrontModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={e => { if (e.target === e.currentTarget) setShowStorefrontModal(false); }}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="px-6 py-5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-black text-slate-900 dark:text-white">Public Online Storefront</h2>
+                    <p className="text-xs text-slate-500">
+                      Auto-syncs published products & real-time stock · Share on WhatsApp, Instagram, or any website
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowStorefrontModal(false)}
+                  className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-6">
+                {/* Shareable Link Box */}
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Your Public Storefront Link
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-600">
+                      {storefrontConfig?.published_count ?? items.filter(i => (i.tags || []).includes("shop:active")).length} Published ·{" "}
+                      {storefrontConfig?.in_stock_published_count ?? items.filter(i => (i.tags || []).includes("shop:active") && i.current_stock > 0).length} In Stock
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={publicStorefrontUrl}
+                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-mono text-slate-800 dark:text-zinc-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyText("modal-url", publicStorefrontUrl, "Storefront link copied!")}
+                      className="px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedKey === "modal-url" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === "modal-url" ? "Copied" : "Copy"}</span>
+                    </button>
+                    <a
+                      href={publicStorefrontUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open</span>
+                    </a>
+                  </div>
+
+                  {/* Quick Channel Share Actions: WhatsApp, Instagram, Website */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(`Browse our live product catalog & order online: ${publicStorefrontUrl}`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-3 rounded-xl bg-[#25D366]/10 border border-[#25D366]/30 hover:bg-[#25D366]/20 flex items-center gap-2.5 transition"
+                    >
+                      <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">Share on WhatsApp</p>
+                        <p className="text-[10px] text-slate-500">Chats, Groups & Status</p>
+                      </div>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => copyText("ig-bio", publicStorefrontUrl, "Copied! Paste into your Instagram Bio or Story Link sticker")}
+                      className="p-3 rounded-xl bg-pink-500/10 border border-pink-500/25 hover:bg-pink-500/20 flex items-center gap-2.5 text-left transition cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-pink-500 shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">Instagram Bio Link</p>
+                        <p className="text-[10px] text-slate-500">Copy for Bio & Stories</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          "web-embed",
+                          `<iframe src="${publicStorefrontUrl}" width="100%" height="800" style="border:0;border-radius:16px;" loading="lazy"></iframe>`,
+                          "Website embed code copied!"
+                        )
+                      }
+                      className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/20 flex items-center gap-2.5 text-left transition cursor-pointer"
+                    >
+                      <Code2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">Embed on Website</p>
+                        <p className="text-[10px] text-slate-500">Copy HTML iframe snippet</p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Multi-Item Storefront Publisher Checklist */}
+                <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">Publish Multiple Products at Once</p>
+                      <p className="text-xs text-slate-500">Select items below to publish or remove from your public storefront in bulk.</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setStorefrontSelection(items.filter(i => (i.status || "Active") === "Active").map(i => i.id))}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-[11px] font-bold text-slate-700 dark:text-zinc-200 hover:bg-slate-200 cursor-pointer"
+                      >
+                        Select All ({items.filter(i => (i.status || "Active") === "Active").length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStorefrontSelection(
+                            items
+                              .filter(i => (i.status || "Active") === "Active" && !(i.tags || []).includes("shop:active"))
+                              .map(i => i.id)
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[11px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 cursor-pointer"
+                      >
+                        Select Unpublished
+                      </button>
+                      {storefrontSelection.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setStorefrontSelection([])}
+                          className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Filter products by name, SKU, or category…"
+                    value={storefrontSearch}
+                    onChange={e => setStorefrontSearch(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs"
+                  />
+
+                  <div className="max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800">
+                    {items
+                      .filter(i => {
+                        if ((i.status || "Active") !== "Active") return false;
+                        const q = storefrontSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          i.name.toLowerCase().includes(q) ||
+                          i.code.toLowerCase().includes(q) ||
+                          (i.category || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .map(it => {
+                        const checked = storefrontSelection.includes(it.id);
+                        const isLive = (it.tags || []).includes("shop:active");
+                        return (
+                          <label
+                            key={it.id}
+                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-zinc-950/60 cursor-pointer text-xs"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={e => {
+                                  if (e.target.checked) setStorefrontSelection(prev => [...prev, it.id]);
+                                  else setStorefrontSelection(prev => prev.filter(id => id !== it.id));
+                                }}
+                                className="w-4 h-4 rounded text-emerald-600 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900 dark:text-white truncate block">
+                                  {it.name} <span className="font-mono text-[10px] text-slate-400">({it.code})</span>
+                                </span>
+                                <span className="text-[11px] text-slate-500">
+                                  Stock: {it.total_stock ?? it.current_stock} {it.unit || "pcs"} · Price: ${it.selling_price || 0}
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                isLive
+                                  ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-slate-100 dark:bg-zinc-800 text-slate-500"
+                              }`}
+                            >
+                              {isLive ? "Live" : "Hidden"}
+                            </span>
+                          </label>
+                        );
+                      })}
+                  </div>
+
+                  {storefrontSelection.length > 0 && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={bulkPublishing}
+                        onClick={() => handleBulkStorefrontPublish(storefrontSelection, true)}
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        {bulkPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                        <span>Publish Selected ({storefrontSelection.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkPublishing}
+                        onClick={() => handleBulkStorefrontPublish(storefrontSelection, false)}
+                        className="py-2.5 px-3 rounded-xl bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 text-slate-700 dark:text-zinc-200 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        Unpublish Selected ({storefrontSelection.length})
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Storefront Settings Form */}
+                <form onSubmit={handleSaveStorefrontConfig} className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">Storefront Configuration</p>
+                      <p className="text-xs text-slate-500">Customize your public storefront header, WhatsApp checkout number, and stock display.</p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={storefrontForm.storefront_enabled}
+                        onChange={e => setStorefrontForm(f => ({ ...f, storefront_enabled: e.target.checked }))}
+                        className="w-4 h-4 rounded text-emerald-600"
+                      />
+                      <span>Storefront Active</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
+                        Storefront Name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Vijay Electronics Store"
+                        value={storefrontForm.storefront_title}
+                        onChange={e => setStorefrontForm(f => ({ ...f, storefront_title: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
+                        WhatsApp Number for Orders
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. +919502901416"
+                        value={storefrontForm.storefront_whatsapp}
+                        onChange={e => setStorefrontForm(f => ({ ...f, storefront_whatsapp: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
+                        Instagram Handle or URL
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="@yourbrand or https://instagram.com/..."
+                        value={storefrontForm.storefront_instagram}
+                        onChange={e => setStorefrontForm(f => ({ ...f, storefront_instagram: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">
+                        Storefront Tagline
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Browse live inventory & order online"
+                        value={storefrontForm.storefront_tagline}
+                        onChange={e => setStorefrontForm(f => ({ ...f, storefront_tagline: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={storefrontForm.storefront_show_out_of_stock}
+                      onChange={e => setStorefrontForm(f => ({ ...f, storefront_show_out_of_stock: e.target.checked }))}
+                      className="w-4 h-4 rounded text-blue-600"
+                    />
+                    <span>Show Out-of-Stock published products on storefront (marked &quot;Out of Stock&quot; &amp; disabled from ordering)</span>
+                  </label>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setShowStorefrontModal(false)}
+                      className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-bold text-slate-600 dark:text-zinc-300 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                    >
+                      {saving ? "Saving…" : "Save Storefront Settings"}
+                    </button>
+                  </div>
+                </form>
+              </div>
             </motion.div>
           </motion.div>
         )}
