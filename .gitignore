@@ -55,3 +55,4 @@ all_users.json
 debug_out.*
 _backup_*.json
 ngrok.*.log
+.migration_done

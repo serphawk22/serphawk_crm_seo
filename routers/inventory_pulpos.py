@@ -698,6 +698,25 @@ class BulkProductUpdateRequest(BaseModel):
     cost_price: Optional[float] = None
     selling_price: Optional[float] = None
     tax_rate: Optional[float] = None
+    post_to_shop: Optional[bool] = None
+    shop_badge: Optional[str] = None
+
+
+def _apply_storefront_tags(item: InventoryItem, post_to_shop: bool, shop_badge: Optional[str] = None) -> None:
+    tags = [t for t in (item.tags or []) if isinstance(t, str)]
+    if post_to_shop:
+        if "shop:active" not in tags:
+            tags.append("shop:active")
+        sell = float(item.selling_price or 0)
+        if sell > 0:
+            tags = [t for t in tags if not t.startswith("price:")]
+            tags.append(f"price:{sell}")
+        if shop_badge:
+            tags = [t for t in tags if not t.startswith("badge:")]
+            tags.append(f"badge:{shop_badge.strip()}")
+    else:
+        tags = [t for t in tags if t != "shop:active"]
+    item.tags = tags
 
 
 @router.post("/inventory/bulk-update")
@@ -714,6 +733,10 @@ def bulk_update_inventory_items(body: BulkProductUpdateRequest, session: Session
             val = getattr(body, field)
             if val is not None and val != "":
                 setattr(item, field, val)
+        if body.post_to_shop is not None:
+            _apply_storefront_tags(item, body.post_to_shop, body.shop_badge)
+        elif body.shop_badge and "shop:active" in (item.tags or []):
+            _apply_storefront_tags(item, True, body.shop_badge)
         item.updated_at = _utcnow()
         session.add(item)
         updated += 1
@@ -2658,3 +2681,209 @@ def supplier_submit_po_invoice(po_id: int, body: SupplierPOInvoiceInput, session
     session.commit()
     session.refresh(po)
     return {"ok": True, "order": po.model_dump()}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHASE 7: PUBLIC ONLINE STOREFRONT SYNC & SHARE CONFIGURATION
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class StorefrontConfigUpdateRequest(BaseModel):
+    storefront_enabled: Optional[bool] = None
+    storefront_whatsapp: Optional[str] = None
+    storefront_instagram: Optional[str] = None
+    storefront_title: Optional[str] = None
+    storefront_tagline: Optional[str] = None
+    storefront_show_out_of_stock: Optional[bool] = None
+
+
+class ItemStorefrontToggleRequest(BaseModel):
+    post_to_shop: bool
+    unit_price: Optional[float] = None
+    shop_badge: Optional[str] = None
+
+
+def _tenant_store_slug(session: Session, tenant_id: int) -> tuple[str, Optional[str]]:
+    """Return (share_slug, reserved_subdomain_slug_or_none) for a tenant."""
+    import re
+    from database import Tenant, TenantDomain
+    dom = session.exec(
+        select(TenantDomain)
+        .where(TenantDomain.tenant_id == tenant_id, TenantDomain.retired == False)
+        .execution_options(skip_tenant=True)
+    ).first()
+    if dom and dom.slug:
+        return dom.slug, dom.slug
+    tenant = session.exec(
+        select(Tenant).where(Tenant.id == tenant_id).execution_options(skip_tenant=True)
+    ).first()
+    if tenant:
+        raw = tenant.business_name or tenant.name or f"store-{tenant_id}"
+        slug = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+        if slug:
+            return slug, None
+    return str(tenant_id), None
+
+
+@router.get("/inventory/storefront-config")
+def get_inventory_storefront_config(session: Session = Depends(get_session)):
+    _require_staff(session)
+    from database import Tenant
+    from modules import company_domains, tenant_settings
+
+    tenant_id = _tid() or 1
+    tenant = session.exec(
+        select(Tenant).where(Tenant.id == tenant_id).execution_options(skip_tenant=True)
+    ).first()
+    settings = tenant_settings.get_settings(tenant_id, use_cache=False)
+    slug, subdomain_slug = _tenant_store_slug(session, tenant_id)
+    base_dom = company_domains.base_domain()
+
+    items = session.exec(select(InventoryItem)).all()
+    published_items = [
+        it for it in items
+        if "shop:active" in (it.tags or []) and (it.status or "Active") == "Active"
+    ]
+    in_stock_published = [it for it in published_items if float(it.current_stock or 0) > 0]
+
+    brand_name = (
+        settings.get("brand_name")
+        or (tenant.business_name if tenant else None)
+        or (tenant.name if tenant else None)
+        or "Online Store"
+    )
+
+    return {
+        "tenant_id": tenant_id,
+        "slug": slug,
+        "subdomain_slug": subdomain_slug,
+        "subdomain_url": f"https://{subdomain_slug}.{base_dom}/storefront" if subdomain_slug else None,
+        "path_url": f"/storefront/{slug}",
+        "published_count": len(published_items),
+        "in_stock_published_count": len(in_stock_published),
+        "total_items": len(items),
+        "storefront_enabled": settings.get("storefront_enabled") if settings.get("storefront_enabled") is not None else True,
+        "storefront_whatsapp": settings.get("storefront_whatsapp") or settings.get("contact_phone") or "",
+        "storefront_instagram": settings.get("storefront_instagram") or "",
+        "storefront_title": settings.get("storefront_title") or brand_name,
+        "storefront_tagline": settings.get("storefront_tagline") or settings.get("brand_tagline") or "",
+        "storefront_show_out_of_stock": settings.get("storefront_show_out_of_stock") if settings.get("storefront_show_out_of_stock") is not None else True,
+        "brand_name": brand_name,
+        "brand_logo_url": settings.get("brand_logo_url") or "",
+        "primary_color": settings.get("primary_color") or "#2563eb",
+        "website_url": settings.get("website_url") or "",
+        "currency": settings.get("default_currency") or "USD",
+    }
+
+
+@router.put("/inventory/storefront-config")
+def update_inventory_storefront_config(
+    body: StorefrontConfigUpdateRequest,
+    session: Session = Depends(get_session),
+):
+    _require_staff(session, ["Admin", "SalesManager", "Demo"])
+    from modules import tenant_settings
+
+    tenant_id = _tid() or 1
+    patch: Dict[str, Any] = {}
+    for key in (
+        "storefront_enabled",
+        "storefront_whatsapp",
+        "storefront_instagram",
+        "storefront_title",
+        "storefront_tagline",
+        "storefront_show_out_of_stock",
+    ):
+        if key in body.model_fields_set:
+            val = getattr(body, key)
+            if isinstance(val, str):
+                val = val.strip() or None
+            patch[key] = val
+
+    if patch:
+        try:
+            tenant_settings.update_settings(session, tenant_id, patch)
+        except ValueError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
+    return get_inventory_storefront_config(session=session)
+
+
+class BulkStorefrontPublishRequest(BaseModel):
+    item_ids: List[int]
+    post_to_shop: bool = True
+    shop_badge: Optional[str] = None
+
+
+@router.post("/inventory/storefront/bulk-publish")
+def bulk_publish_storefront_items(
+    body: BulkStorefrontPublishRequest,
+    session: Session = Depends(get_session),
+):
+    _require_staff(session)
+    ids = list(dict.fromkeys(int(i) for i in (body.item_ids or [])))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Select at least one item")
+
+    updated = 0
+    for item_id in ids:
+        item = session.get(InventoryItem, item_id)
+        if not item:
+            continue
+        _apply_storefront_tags(item, body.post_to_shop, body.shop_badge)
+        item.updated_at = _utcnow()
+        session.add(item)
+        updated += 1
+
+    session.commit()
+    return {
+        "ok": True,
+        "updated": updated,
+        "post_to_shop": body.post_to_shop,
+    }
+
+
+@router.put("/inventory/{item_id}/storefront")
+def toggle_item_storefront_visibility(
+    item_id: int,
+    body: ItemStorefrontToggleRequest,
+    session: Session = Depends(get_session),
+):
+    _require_staff(session)
+    item = session.get(InventoryItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+
+    tags = [t for t in (item.tags or []) if isinstance(t, str)]
+    if body.post_to_shop:
+        if "shop:active" not in tags:
+            tags.append("shop:active")
+        effective_price = (
+            float(body.unit_price)
+            if (body.unit_price is not None and body.unit_price > 0)
+            else (float(item.selling_price or 0) or None)
+        )
+        if effective_price is not None and effective_price > 0:
+            tags = [t for t in tags if not t.startswith("price:")]
+            tags.append(f"price:{effective_price}")
+            if not item.selling_price or item.selling_price <= 0:
+                item.selling_price = effective_price
+        if body.shop_badge:
+            tags = [t for t in tags if not t.startswith("badge:")]
+            tags.append(f"badge:{body.shop_badge.strip()}")
+    else:
+        tags = [t for t in tags if t != "shop:active"]
+
+    item.tags = tags
+    item.updated_at = _utcnow()
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return {
+        "ok": True,
+        "id": item.id,
+        "post_to_shop": "shop:active" in (item.tags or []),
+        "tags": item.tags or [],
+        "selling_price": float(item.selling_price or 0),
+        "current_stock": float(item.current_stock or 0),
+        "stock_status": stock_status_label(item.current_stock or 0, item.min_stock or 0),
+    }

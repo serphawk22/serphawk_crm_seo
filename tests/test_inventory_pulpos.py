@@ -464,3 +464,143 @@ class PulposInventoryWorkflowTests(TenantIsolationBase):
         csv_exp = self.client.get("/inventory/reports/current-inventory/export-csv", headers=self.as_tenant(2))
         self.assertEqual(csv_exp.status_code, 200)
         self.assertIn("BOX-10", csv_exp.text)
+
+    def test_phase6_public_storefront_sync_and_checkout(self):
+        # 1. Create one internal item (post_to_shop=False) and one published item (post_to_shop=True)
+        internal = self.client.post(
+            "/inventory",
+            headers=self.as_tenant(2),
+            json={
+                "code": "INT-01",
+                "name": "Internal Spare Part",
+                "current_stock": 40,
+                "selling_price": 50.0,
+                "post_to_shop": False,
+            },
+        ).json()
+        pub = self.client.post(
+            "/inventory",
+            headers=self.as_tenant(2),
+            json={
+                "code": "CAM-4K",
+                "name": "4K Smart Camera",
+                "category": "Electronics",
+                "brand": "HawkVision",
+                "unit": "pcs",
+                "min_stock": 3,
+                "current_stock": 10,
+                "selling_price": 250.0,
+                "tax_rate": 10.0,
+                "post_to_shop": True,
+                "shop_badge": "Best Seller",
+            },
+        ).json()
+
+        # Configure WhatsApp & title for Tenant 2 storefront
+        cfg_res = self.client.put(
+            "/inventory/storefront-config",
+            headers=self.as_tenant(2),
+            json={
+                "storefront_title": "HawkVision Store",
+                "storefront_whatsapp": "+919502901416",
+                "storefront_instagram": "@hawkvision",
+            },
+        )
+        self.assertEqual(cfg_res.status_code, 200, cfg_res.text)
+        slug = cfg_res.json()["slug"]
+        self.assertEqual(cfg_res.json()["published_count"], 1)
+
+        # 2. Public anonymous GET /shop/storefront?store=<slug> shows ONLY published Tenant 2 item (no internal or Tenant 3 items)
+        sf = self.client.get(f"/shop/storefront?store={slug}")
+        self.assertEqual(sf.status_code, 200, sf.text)
+        sf_data = sf.json()
+        self.assertEqual(sf_data["store"]["title"], "HawkVision Store")
+        self.assertEqual(len(sf_data["items"]), 1)
+        self.assertEqual(sf_data["items"][0]["code"], "CAM-4K")
+        self.assertEqual(sf_data["items"][0]["current_stock"], 10.0)
+        self.assertEqual(sf_data["items"][0]["unit_price"], 250.0)
+        self.assertTrue(sf_data["items"][0]["in_stock"])
+
+        # 3. 1-click toggle publishes internal item, then unpublishes it
+        tog_on = self.client.put(
+            f"/inventory/{internal['id']}/storefront",
+            headers=self.as_tenant(2),
+            json={"post_to_shop": True},
+        )
+        self.assertEqual(tog_on.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/shop/storefront?store={slug}").json()["items"]), 2)
+
+        self.client.put(
+            f"/inventory/{internal['id']}/storefront",
+            headers=self.as_tenant(2),
+            json={"post_to_shop": False},
+        )
+        self.assertEqual(len(self.client.get(f"/shop/storefront?store={slug}").json()["items"]), 1)
+
+        # 3b. Bulk publish multiple items at once (and verify foreign Tenant 3 item is ignored)
+        extra = self.client.post(
+            "/inventory",
+            headers=self.as_tenant(2),
+            json={"code": "LENS-50", "name": "50mm Prime Lens", "current_stock": 8, "selling_price": 120.0, "post_to_shop": False},
+        ).json()
+        bulk_pub = self.client.post(
+            "/inventory/storefront/bulk-publish",
+            headers=self.as_tenant(2),
+            json={"item_ids": [internal["id"], extra["id"], self.foreign_item_id], "post_to_shop": True, "shop_badge": "Featured"},
+        )
+        self.assertEqual(bulk_pub.status_code, 200, bulk_pub.text)
+        self.assertEqual(bulk_pub.json()["updated"], 2)  # foreign_item_id excluded by tenant isolation
+        self.assertEqual(len(self.client.get(f"/shop/storefront?store={slug}").json()["items"]), 3)
+
+        # Bulk unpublish back to just CAM-4K
+        bulk_unpub = self.client.post(
+            "/inventory/storefront/bulk-publish",
+            headers=self.as_tenant(2),
+            json={"item_ids": [internal["id"], extra["id"]], "post_to_shop": False},
+        )
+        self.assertEqual(bulk_unpub.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/shop/storefront?store={slug}").json()["items"]), 1)
+
+        # 4. Reject order exceeding available stock
+        over = self.client.post(
+            "/shop/checkout",
+            json={
+                "store": slug,
+                "customer_name": "Anita Rao",
+                "phone": "+919876543210",
+                "items": [{"id": pub["id"], "quantity": 99}],
+            },
+        )
+        self.assertEqual(over.status_code, 400)
+
+        # 5. Valid online checkout creates SalesOrder + Lead, deducts stock via SALE_OUT, and generates WhatsApp link
+        chk = self.client.post(
+            "/shop/checkout",
+            json={
+                "store": slug,
+                "customer_name": "Anita Rao",
+                "phone": "+919876543210",
+                "email": "anita@buyer.test",
+                "delivery_address": "12 MG Road, Bengaluru",
+                "items": [{"id": pub["id"], "quantity": 10}],
+            },
+        )
+        self.assertEqual(chk.status_code, 200, chk.text)
+        chk_data = chk.json()
+        self.assertTrue(chk_data["order_number"].startswith("SO-"))
+        self.assertEqual(chk_data["subtotal"], 2500.0)
+        self.assertEqual(chk_data["tax_amount"], 250.0)
+        self.assertEqual(chk_data["grand_total"], 2750.0)
+        self.assertIn("https://wa.me/919502901416", chk_data["whatsapp_url"])
+
+        # Stock is now 0 and storefront automatically marks item Out of Stock
+        sf_after = self.client.get(f"/shop/storefront?store={slug}").json()
+        self.assertEqual(sf_after["items"][0]["current_stock"], 0.0)
+        self.assertFalse(sf_after["items"][0]["in_stock"])
+        self.assertEqual(sf_after["items"][0]["stock_status"], "Out of Stock")
+
+        # Sales Order appears in /sales-orders and SALE_OUT movement is recorded
+        orders = self.client.get("/sales-orders", headers=self.as_tenant(2)).json()["orders"]
+        self.assertTrue(any(o["order_number"] == chk_data["order_number"] for o in orders))
+        mvs = self.client.get(f"/stock-movements?item_id={pub['id']}", headers=self.as_tenant(2)).json()["movements"]
+        self.assertTrue(any(m["movement_type"] == "SALE_OUT" and m["quantity"] == 10.0 for m in mvs))

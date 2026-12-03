@@ -6,9 +6,14 @@ Automatically creates an entry in the CRM under Leads and Proposals.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlmodel import Session, select
 from typing import Optional, List, Dict, Any
 from datetime import datetime
+import re
+import secrets
+import urllib.parse
 import uuid
 
 from database import (
@@ -16,13 +21,17 @@ from database import (
     Lead,
     Contact,
     Proposal,
+    SalesOrder,
     InventoryItem,
     InventorySupplier,
     ActivityLog,
     Notification,
+    TenantDomain,
     _utcnow
 )
-from modules.tenant_scope import current_tenant_id, platform_management_write
+from modules import company_domains as domains, tenant_settings
+from modules.tenant_scope import current_tenant_id, platform_management_write, using_tenant
+from routers.inventory_pulpos import record_stock_movement, stock_status_label
 from database import Tenant
 
 router = APIRouter(prefix="/shop", tags=["Storefront Proposals"])
@@ -91,53 +100,461 @@ DEFAULT_STORE_SERVICES = [
 ]
 
 
+def _slugify_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+
+
+def _resolve_storefront_tenant_id(session: Session, store: Optional[str] = None) -> int:
+    """Resolve storefront tenant from explicit ?store=<slug|id>, company subdomain context, or session."""
+    if store and store.strip():
+        clean = store.strip().lower()
+        dom = session.exec(
+            select(TenantDomain)
+            .where(TenantDomain.slug == clean, TenantDomain.retired == False)
+            .execution_options(skip_tenant=True)
+        ).first()
+        if dom:
+            return dom.tenant_id
+        if clean.isdigit():
+            t = session.exec(
+                select(Tenant).where(Tenant.id == int(clean)).execution_options(skip_tenant=True)
+            ).first()
+            if t and t.id:
+                return t.id
+        all_tenants = session.exec(select(Tenant).execution_options(skip_tenant=True)).all()
+        for t in all_tenants:
+            if t.id and (
+                _slugify_name(t.business_name or "") == clean
+                or _slugify_name(t.name or "") == clean
+            ):
+                return t.id
+        raise HTTPException(status_code=404, detail="Storefront not found")
+
+    company = domains.request_company.get()
+    if company and company.get("tenant_id"):
+        return int(company["tenant_id"])
+
+    tid = current_tenant_id.get()
+    if tid and tid >= 1:
+        return int(tid)
+
+    first_t = session.exec(select(Tenant).execution_options(skip_tenant=True)).first()
+    return int(first_t.id) if (first_t and first_t.id) else 1
+
+
+def _build_storefront_item(
+    it: InventoryItem,
+    default_currency: str,
+    supplier_cost_by_item: Dict[int, float],
+) -> Dict[str, Any]:
+    cur_stock = float(it.current_stock or 0)
+    min_stock = float(it.min_stock or 0)
+    st_label = stock_status_label(cur_stock, min_stock)
+
+    tag_price: Optional[float] = None
+    tag_badge: Optional[str] = None
+    clean_tags: List[str] = []
+    for t in (it.tags or []):
+        if not isinstance(t, str):
+            continue
+        if t.startswith("price:"):
+            try:
+                pv = float(t.split(":", 1)[1])
+                if pv > 0:
+                    tag_price = pv
+            except Exception:
+                pass
+        elif t.startswith("badge:"):
+            tag_badge = t.split(":", 1)[1].strip()
+        elif t != "shop:active":
+            clean_tags.append(t)
+
+    sell_price = float(it.selling_price or 0)
+    unit_price = (
+        sell_price
+        if sell_price > 0
+        else (
+            tag_price
+            if (tag_price is not None and tag_price > 0)
+            else (supplier_cost_by_item.get(it.id or 0) or float(it.cost_price or 0))
+        )
+    )
+    if tag_price is not None and tag_price > 0 and sell_price <= 0:
+        unit_price = tag_price
+
+    if cur_stock <= 0:
+        badge = "Out of Stock"
+    elif st_label == "Low Stock" and (not tag_badge or tag_badge == "In Stock"):
+        badge = "Low Stock"
+    else:
+        badge = tag_badge or "In Stock"
+
+    return {
+        "id": it.id,
+        "code": it.code,
+        "name": it.name,
+        "brand": it.brand or None,
+        "barcode": it.barcode or None,
+        "category": it.category or "General",
+        "unit_price": round(float(unit_price or 0), 2),
+        "tax_rate": float(it.tax_rate or 0),
+        "currency": it.currency or default_currency or "USD",
+        "unit": it.unit or "pcs",
+        "current_stock": cur_stock,
+        "min_stock": min_stock,
+        "in_stock": cur_stock > 0,
+        "stock_status": st_label,
+        "description": it.description or "",
+        "photo_url": it.photo_url or None,
+        "badge": badge,
+        "variants": it.variants or [],
+        "tags": clean_tags,
+        "updated_at": it.updated_at.isoformat() if it.updated_at else None,
+    }
+
+
+@router.get("/storefront")
+def get_public_storefront(
+    store: Optional[str] = Query(default=None, description="Optional store slug or tenant id"),
+    session: Session = Depends(get_session),
+):
+    """Live-synced public online storefront for sharing via WhatsApp, Instagram, or websites.
+    Returns only active Inventory items explicitly marked 'Publish to Storefront' (shop:active)
+    with real-time stock quantities and tenant branding."""
+    tenant_id = _resolve_storefront_tenant_id(session, store)
+    with using_tenant(tenant_id):
+        tenant = session.exec(
+            select(Tenant).where(Tenant.id == tenant_id).execution_options(skip_tenant=True)
+        ).first()
+        dom = session.exec(
+            select(TenantDomain)
+            .where(TenantDomain.tenant_id == tenant_id, TenantDomain.retired == False)
+            .execution_options(skip_tenant=True)
+        ).first()
+        settings = tenant_settings.get_settings(tenant_id, use_cache=False)
+
+        enabled = settings.get("storefront_enabled")
+        if enabled is False:
+            raise HTTPException(status_code=404, detail="This storefront is currently offline.")
+
+        show_oos = settings.get("storefront_show_out_of_stock")
+        if show_oos is None:
+            show_oos = True
+
+        default_currency = settings.get("default_currency") or "USD"
+        brand_name = (
+            settings.get("brand_name")
+            or (tenant.business_name if tenant else None)
+            or (tenant.name if tenant else None)
+            or "Online Store"
+        )
+        slug = (dom.slug if dom else None) or _slugify_name(brand_name) or str(tenant_id)
+
+        inv_items = session.exec(
+            select(InventoryItem).order_by(InventoryItem.created_at.desc())
+        ).all()
+        suppliers = session.exec(select(InventorySupplier)).all()
+        supplier_cost_by_item: Dict[int, float] = {}
+        for s in suppliers:
+            if s.unit_cost and s.unit_cost > 0:
+                if s.is_preferred or s.item_id not in supplier_cost_by_item:
+                    supplier_cost_by_item[s.item_id] = float(s.unit_cost)
+
+        published_items: List[Dict[str, Any]] = []
+        for it in inv_items:
+            if (it.status or "Active") != "Active":
+                continue
+            if "shop:active" not in (it.tags or []):
+                continue
+            cur_stock = float(it.current_stock or 0)
+            if not show_oos and cur_stock <= 0:
+                continue
+            published_items.append(_build_storefront_item(it, default_currency, supplier_cost_by_item))
+
+        categories = sorted({i["category"] for i in published_items if i.get("category")})
+
+        return {
+            "store": {
+                "tenant_id": tenant_id,
+                "slug": slug,
+                "title": settings.get("storefront_title") or brand_name,
+                "tagline": settings.get("storefront_tagline") or settings.get("brand_tagline") or "Browse live inventory & order online or via WhatsApp.",
+                "brand_name": brand_name,
+                "logo_url": settings.get("brand_logo_url") or None,
+                "primary_color": settings.get("primary_color") or "#2563eb",
+                "whatsapp_number": re.sub(r"[^\d+]", "", settings.get("storefront_whatsapp") or settings.get("contact_phone") or ""),
+                "instagram": settings.get("storefront_instagram") or None,
+                "website_url": settings.get("website_url") or None,
+                "support_email": settings.get("support_email") or settings.get("contact_email") or None,
+                "address": settings.get("contact_address") or None,
+                "currency": default_currency,
+                "show_out_of_stock": bool(show_oos),
+            },
+            "items": published_items,
+            "categories": categories,
+            "total": len(published_items),
+            "synced_at": _utcnow().isoformat(),
+        }
+
+
+class StorefrontCheckoutLine(BaseModel):
+    id: int
+    quantity: float = Field(gt=0)
+    variant_sku: Optional[str] = None
+    variant_name: Optional[str] = None
+
+
+class StorefrontCheckoutRequest(BaseModel):
+    store: Optional[str] = None
+    customer_name: str = Field(min_length=1, max_length=200)
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    company_name: Optional[str] = None
+    delivery_address: Optional[str] = None
+    notes: Optional[str] = None
+    items: List[StorefrontCheckoutLine]
+    idempotency_key: Optional[str] = None
+
+
+@router.post("/checkout")
+def checkout_public_storefront(
+    body: StorefrontCheckoutRequest,
+    session: Session = Depends(get_session),
+):
+    """Places a live customer order from the public storefront:
+    1) Verifies item availability & real-time stock,
+    2) Atomically deducts stock via StockMovement (SALE_OUT),
+    3) Creates/updates CRM Lead & Contact,
+    4) Creates a SalesOrder visible in /orders, and returns a WhatsApp summary link."""
+    if not body.items:
+        raise HTTPException(status_code=400, detail="Your cart is empty.")
+    clean_email = (body.email or "").strip().lower()
+    clean_phone = (body.phone or "").strip()
+    if not clean_email and not clean_phone:
+        raise HTTPException(status_code=400, detail="Please provide a phone number or email address.")
+
+    tenant_id = _resolve_storefront_tenant_id(session, body.store)
+    token_write = platform_management_write.set(True)
+    try:
+        with using_tenant(tenant_id):
+            settings = tenant_settings.get_settings(tenant_id, use_cache=False)
+            if settings.get("storefront_enabled") is False:
+                raise HTTPException(status_code=403, detail="This storefront is currently offline.")
+
+            default_currency = settings.get("default_currency") or "USD"
+            suppliers = session.exec(select(InventorySupplier)).all()
+            supplier_cost_by_item: Dict[int, float] = {}
+            for s in suppliers:
+                if s.unit_cost and s.unit_cost > 0:
+                    if s.is_preferred or s.item_id not in supplier_cost_by_item:
+                        supplier_cost_by_item[s.item_id] = float(s.unit_cost)
+
+            existing_so_count = len(session.exec(select(SalesOrder)).all()) + 1
+            order_number = f"SO-{existing_so_count:05d}-{secrets.token_hex(2).upper()}"
+
+            line_summaries: List[Dict[str, Any]] = []
+            subtotal = 0.0
+            total_tax = 0.0
+            order_currency = default_currency
+
+            # Validate stock first and deduct atomically
+            for idx, line in enumerate(body.items):
+                item = session.get(InventoryItem, line.id)
+                if not item or item.tenant_id != tenant_id or "shop:active" not in (item.tags or []) or (item.status or "Active") != "Active":
+                    raise HTTPException(status_code=404, detail=f"Product #{line.id} is no longer available.")
+
+                avail = float(item.current_stock or 0)
+                qty = float(line.quantity)
+                if avail <= 0:
+                    raise HTTPException(status_code=400, detail=f"'{item.name}' is currently out of stock.")
+                if qty > avail + 1e-9:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Only {avail:g} {item.unit or 'pcs'} of '{item.name}' available in stock.",
+                    )
+
+                sf_dict = _build_storefront_item(item, default_currency, supplier_cost_by_item)
+                unit_price = float(sf_dict["unit_price"] or 0)
+                if line.variant_sku and item.variants:
+                    matched_var = next((v for v in item.variants if v.get("sku") == line.variant_sku), None)
+                    if matched_var and float(matched_var.get("selling_price") or 0) > 0:
+                        unit_price = float(matched_var["selling_price"])
+
+                order_currency = sf_dict["currency"] or order_currency
+                line_sub = round(qty * unit_price, 2)
+                line_tax = round(line_sub * (float(item.tax_rate or 0) / 100.0), 2)
+                subtotal += line_sub
+                total_tax += line_tax
+
+                idem = (
+                    f"{body.idempotency_key}-{item.id}-{idx}"
+                    if body.idempotency_key
+                    else f"sf-{order_number}-{item.id}-{idx}"
+                )
+                record_stock_movement(
+                    session,
+                    item=item,
+                    movement_type="SALE_OUT",
+                    quantity=qty,
+                    reason=f"Online Storefront Order {order_number} ({body.customer_name.strip()})",
+                    reference_id=order_number,
+                    reference_type="STOREFRONT_ORDER",
+                    idempotency_key=idem,
+                )
+
+                variant_suffix = f" [{line.variant_name or line.variant_sku}]" if (line.variant_name or line.variant_sku) else ""
+                line_summaries.append({
+                    "id": item.id,
+                    "code": item.code,
+                    "name": f"{item.name}{variant_suffix}",
+                    "unit": item.unit or "pcs",
+                    "quantity": qty,
+                    "unit_price": unit_price,
+                    "tax_amount": line_tax,
+                    "line_total": round(line_sub + line_tax, 2),
+                    "remaining_stock": float(item.current_stock or 0),
+                })
+
+            grand_total = round(subtotal + total_tax, 2)
+            customer_name = body.customer_name.strip()
+            company_label = (body.company_name or "").strip() or customer_name
+
+            # Create or update CRM Lead
+            lead = None
+            if clean_email:
+                lead = session.exec(select(Lead).where(func.lower(Lead.email) == clean_email)).first()
+            if not lead and clean_phone:
+                lead = session.exec(select(Lead).where(Lead.phone == clean_phone)).first()
+
+            items_text = "\n".join(
+                f"- {li['name']} ({li['code']}): {li['quantity']:g} {li['unit']} × {order_currency} {li['unit_price']:.2f} = {order_currency} {li['line_total']:.2f}"
+                for li in line_summaries
+            )
+            order_notes_block = (
+                f"Online Storefront Order {order_number}\n"
+                f"Customer: {customer_name}"
+                + (f" ({body.company_name.strip()})" if body.company_name and body.company_name.strip() else "")
+                + (f"\nPhone: {clean_phone}" if clean_phone else "")
+                + (f"\nEmail: {clean_email}" if clean_email else "")
+                + (f"\nDelivery Address: {body.delivery_address.strip()}" if body.delivery_address and body.delivery_address.strip() else "")
+                + (f"\nNotes: {body.notes.strip()}" if body.notes and body.notes.strip() else "")
+                + f"\n\nItems:\n{items_text}\nSubtotal: {order_currency} {subtotal:.2f} | Tax: {order_currency} {total_tax:.2f} | Total: {order_currency} {grand_total:.2f}"
+            )
+
+            if not lead:
+                lead = Lead(
+                    tenant_id=tenant_id,
+                    company_name=company_label,
+                    email=clean_email or None,
+                    phone=clean_phone or None,
+                    source="Public Storefront",
+                    status="Order Placed",
+                    deal_value=grand_total,
+                    notes=order_notes_block,
+                    custom_fields={
+                        "channel": "Public Storefront",
+                        "last_order_number": order_number,
+                        "delivery_address": (body.delivery_address or "").strip(),
+                    },
+                )
+                session.add(lead)
+                session.flush()
+
+                c_parts = customer_name.split(" ", 1)
+                session.add(Contact(
+                    tenant_id=tenant_id,
+                    lead_id=lead.id,
+                    first_name=c_parts[0],
+                    last_name=c_parts[1] if len(c_parts) > 1 else "",
+                    full_name=customer_name,
+                    email=clean_email or None,
+                    mobile_number=clean_phone or None,
+                    designation="Online Customer",
+                ))
+            else:
+                lead.deal_value = round(float(lead.deal_value or 0) + grand_total, 2)
+                lead.notes = ((lead.notes or "") + f"\n\n{order_notes_block}").strip()
+                session.add(lead)
+                session.flush()
+
+            sales_order = SalesOrder(
+                tenant_id=tenant_id,
+                order_number=order_number,
+                lead_id=lead.id,
+                status="Sent",
+                grand_total=grand_total,
+                currency=order_currency,
+                notes=order_notes_block,
+            )
+            session.add(sales_order)
+            session.flush()
+
+            session.add(ActivityLog(
+                tenant_id=tenant_id,
+                action="Storefront Order Placed",
+                method="PUBLIC_STOREFRONT",
+                content=f"Order {order_number} placed by {customer_name} for {order_currency} {grand_total:,.2f} ({len(line_summaries)} item(s); stock auto-deducted).",
+                leadId=lead.id,
+                createdAt=_utcnow(),
+            ))
+
+            session.commit()
+            session.refresh(sales_order)
+
+            wa_digits = re.sub(r"\D", "", settings.get("storefront_whatsapp") or settings.get("contact_phone") or "")
+            whatsapp_url = None
+            if wa_digits:
+                wa_msg = (
+                    f"Hi! I just placed Order *{order_number}* from your online storefront:\n\n"
+                    + "\n".join(f"• {li['name']} × {li['quantity']:g} ({order_currency} {li['line_total']:.2f})" for li in line_summaries)
+                    + f"\n\n*Total: {order_currency} {grand_total:,.2f}*\nName: {customer_name}"
+                    + (f"\nPhone: {clean_phone}" if clean_phone else "")
+                    + (f"\nAddress: {body.delivery_address.strip()}" if body.delivery_address and body.delivery_address.strip() else "")
+                )
+                whatsapp_url = f"https://wa.me/{wa_digits}?text={urllib.parse.quote(wa_msg)}"
+
+            return {
+                "ok": True,
+                "order_id": sales_order.id,
+                "order_number": order_number,
+                "lead_id": lead.id,
+                "subtotal": round(subtotal, 2),
+                "tax_amount": round(total_tax, 2),
+                "grand_total": grand_total,
+                "currency": order_currency,
+                "items": line_summaries,
+                "whatsapp_url": whatsapp_url,
+            }
+    finally:
+        platform_management_write.reset(token_write)
+
+
 @router.get("/catalog")
 def get_store_catalog(session: Session = Depends(get_session)):
-    """Public catalog of available packages and inventory items for storefront."""
-    tenant_id = current_tenant_id.get()
-    if tenant_id is None or tenant_id < 1:
-        first_t = session.exec(select(Tenant)).first()
-        tenant_id = first_t.id if first_t else 1
-        current_tenant_id.set(tenant_id)
-    platform_management_write.set(True)
-    
-    # Check if there are inventory items
-    inv_items = session.exec(select(InventoryItem).order_by(InventoryItem.created_at.desc())).all()
-    custom_items = []
-    if inv_items:
-        for it in inv_items:
-            price = 100.0
-            badge = "In Stock" if (it.current_stock or 0) > 0 else "Available"
-            
-            # Check tags for price & badge
-            for t in (it.tags or []):
-                if isinstance(t, str):
-                    if t.startswith("price:"):
-                        try:
-                            price = float(t.split(":", 1)[1])
-                        except Exception:
-                            pass
-                    elif t.startswith("badge:"):
-                        badge = t.split(":", 1)[1]
-            
-            # If no price in tags, check supplier
-            if price == 100.0:
-                sup = session.exec(select(InventorySupplier).where(InventorySupplier.item_id == it.id)).first()
-                if sup and sup.unit_cost:
-                    price = float(sup.unit_cost)
+    """Public catalog of available packages and published inventory items for storefront."""
+    tenant_id = _resolve_storefront_tenant_id(session, None)
+    with using_tenant(tenant_id):
+        default_currency = tenant_settings.get_setting(tenant_id, "default_currency", "USD") or "USD"
+        inv_items = session.exec(select(InventoryItem).order_by(InventoryItem.created_at.desc())).all()
+        suppliers = session.exec(select(InventorySupplier)).all()
+        supplier_cost_by_item: Dict[int, float] = {}
+        for s in suppliers:
+            if s.unit_cost and s.unit_cost > 0:
+                if s.is_preferred or s.item_id not in supplier_cost_by_item:
+                    supplier_cost_by_item[s.item_id] = float(s.unit_cost)
 
+        custom_items = []
+        for it in inv_items:
+            if (it.status or "Active") != "Active" or "shop:active" not in (it.tags or []):
+                continue
+            built = _build_storefront_item(it, default_currency, supplier_cost_by_item)
             custom_items.append({
-                "id": it.id,
-                "name": it.name,
-                "category": it.category or "General Inventory",
-                "unit_price": price,
-                "unit": it.unit or "pcs",
-                "description": it.description or "High-quality verified item available in store.",
-                "photo_url": it.photo_url or "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80",
-                "badge": badge
+                **built,
+                "description": built["description"] or "High-quality verified item available in store.",
+                "photo_url": built["photo_url"] or "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80",
             })
-            
-    return {"items": custom_items + DEFAULT_STORE_SERVICES}
+
+        return {"items": custom_items if custom_items else DEFAULT_STORE_SERVICES}
 
 
 @router.post("/items")
