@@ -16,6 +16,9 @@ import { IndianRupee, XCircle, Radar, Navigation, UserX, UserCheck } from "lucid
 import { useLanguage } from '@/context/LanguageContext';
 import DropClientModal from '@/components/DropClientModal';
 import SalesAssignModal from '@/components/SalesAssignModal';
+import { useTenantConfig } from '@/context/TenantConfigContext';
+import { FacilitatorShell } from '@/facilitator/crm/FacilitatorShell';
+import { CustomerMeetingTimeline } from '@/facilitator/meetings-ui';
 
 // Framer Motion Variants
 const containerVariants = {
@@ -215,6 +218,7 @@ function FullAIAnalysis({ clientId }: { clientId: string }) {
 
 export default function ClientDetailPage() {
   const { t } = useLanguage();
+  const { isOn } = useTenantConfig();
   const { id } = useParams() as { id: string };
   const router = useRouter();
   const [client, setClient] = useState<any>(null);
@@ -1336,6 +1340,19 @@ const handleSaveMetrics = async () => {
           )}
         </motion.div>
 
+        {/* ─── DETAILED MEETINGS SECTION (Ticket 9) ─── */}
+        {isOn('facilitator') && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.88 }} className="mb-16">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="h-1 w-12 bg-gradient-to-r from-teal-400 to-indigo-500 rounded-full"></div>
+              <h2 className="text-2xl font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider">Meetings &amp; Follow-ups</h2>
+            </div>
+            <FacilitatorShell>
+              <CustomerMeetingTimeline companyId={`client:${id}`} />
+            </FacilitatorShell>
+          </motion.div>
+        )}
+
         {/* ─── UNIFIED ACTIVITY TIMELINE ─── */}
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.9 }} className="mb-16">
           <div className="flex items-center gap-3 mb-6">
@@ -1352,6 +1369,7 @@ const handleSaveMetrics = async () => {
               { key: 'milestone', label: t('client_detail.filter_milestones') },
               { key: 'file', label: t('client_detail.filter_files') },
               { key: 'activity', label: t('client_detail.filter_activities') },
+              { key: 'meeting', label: 'Meetings' },
             ].map(f => (
               <button key={f.key} onClick={() => setTimelineFilter(f.key)}
                 className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${timelineFilter === f.key ? 'bg-indigo-600 text-white shadow-lg' : 'bg-white dark:bg-zinc-900 text-slate-500 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:bg-zinc-950'}`}>
@@ -1378,6 +1396,7 @@ const handleSaveMetrics = async () => {
                     milestone: { bg: 'bg-pink-100', ring: 'ring-pink-300', icon: '🎯' },
                     file: { bg: 'bg-sky-100', ring: 'ring-sky-300', icon: '📁' },
                     activity: { bg: 'bg-slate-100 dark:bg-zinc-800', ring: 'ring-slate-300', icon: '⚡' },
+                    meeting: { bg: 'bg-teal-100 dark:bg-teal-900/30', ring: 'ring-teal-300', icon: '🤝' },
                   };
                   const c = colors[ev.type] || colors.activity;
                   return (
@@ -1390,6 +1409,15 @@ const handleSaveMetrics = async () => {
                             <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{ev.type}</span>
                             <p className="text-sm font-bold text-slate-800 dark:text-zinc-100 mt-0.5">{ev.title}</p>
                             {ev.detail && <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">{ev.detail}</p>}
+                            {ev.type === 'meeting' && (
+                              <Link
+                                href={ev.link || `/facilitator/meetings/${ev.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline mt-1.5"
+                              >
+                                View meeting in Facilitator &rarr;
+                              </Link>
+                            )}
                           </div>
                           <span className="text-[10px] text-slate-400 font-medium shrink-0">{ev.date ? new Date(ev.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</span>
                         </div>
@@ -1464,6 +1492,17 @@ const handleSaveMetrics = async () => {
                 
                 {!selectedActivity.detail && !selectedActivity.content && !selectedActivity.details && (
                   <p className="text-center text-slate-400 italic p-5">{t("client_detail.no_additional_details")}</p>
+                )}
+
+                {selectedActivity.type === 'meeting' && (
+                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-zinc-800 flex justify-end">
+                    <Link
+                      href={selectedActivity.link || `/facilitator/meetings/${selectedActivity.id}`}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm"
+                    >
+                      Open Meeting in Facilitator &rarr;
+                    </Link>
+                  </div>
                 )}
               </motion.div>
             </motion.div>

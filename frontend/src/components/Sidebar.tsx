@@ -69,6 +69,8 @@ const ITEM_FEATURE: Record<string, string> = {
   "item-billing": "billing", "item-invoices": "invoices", "item-proposals": "proposals", "item-marketplace": "marketplace",
   "item-cases": "cases", "item-solutions": "support", "item-support-sh": "support_sh",
   "item-import": "import_data", "item-api-intelligence": "api_intelligence", "item-demo-accounts": "demo_accounts",
+  "item-fac-dashboard": "facilitator", "item-fac-meetings": "facilitator", "item-fac-calendar": "facilitator",
+  "item-fac-tasks": "facilitator", "item-fac-reports": "facilitator", "item-fac-settings": "facilitator",
 };
 
 // Add-on modules (off unless the tenant has them): shown only once the tenant config says they are on.
@@ -80,6 +82,8 @@ const ITEM_ADDON: Record<string, string> = {
   "item-dropped-clients": "dropped_clients",
   "item-students": "institute", "item-courses": "institute", "item-batches": "institute", "item-instructors": "institute",
   "item-enrollments": "institute", "item-schedule": "institute", "item-institute-analytics": "institute",
+  "item-fac-dashboard": "facilitator", "item-fac-meetings": "facilitator", "item-fac-calendar": "facilitator",
+  "item-fac-tasks": "facilitator", "item-fac-reports": "facilitator", "item-fac-settings": "facilitator",
 };
 
 // Live count shown next to a sidebar item, if any.
@@ -149,6 +153,18 @@ const defaultSidebarSections: SidebarSection[] = [
       { id: "item-reports", name: "Reports", icon: "BarChart2", href: "/reports", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
       { id: "item-meetings", name: "Meetings", icon: "Calendar", href: "/meetings", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
       { id: "item-calls", name: "Calls", icon: "Phone", href: "/calls", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
+    ],
+  },
+  {
+    id: "section-facilitator",
+    heading: "FACILITATOR",
+    items: [
+      { id: "item-fac-dashboard", name: "Dashboard", icon: "LayoutDashboard", href: "/facilitator/dashboard", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Developer", "Instructor", "Admissions", "Demo"] },
+      { id: "item-fac-meetings", name: "Meetings", icon: "Calendar", href: "/facilitator/meetings", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Developer", "Instructor", "Admissions", "Demo"] },
+      { id: "item-fac-calendar", name: "Calendar", icon: "CalendarClock", href: "/facilitator/calendar", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Developer", "Instructor", "Admissions", "Demo"] },
+      { id: "item-fac-tasks", name: "Tasks", icon: "CheckSquare", href: "/facilitator/tasks", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Developer", "Instructor", "Admissions", "Demo"] },
+      { id: "item-fac-reports", name: "Reports", icon: "BarChart2", href: "/facilitator/reports", roles: ["Admin", "SalesManager", "Sales", "Employee", "Intern", "ProjectMember", "Developer", "Instructor", "Admissions", "Demo"] },
+      { id: "item-fac-settings", name: "Settings", icon: "Settings", href: "/facilitator/admin/settings", roles: ["Admin", "Demo"] },
     ],
   },
   {

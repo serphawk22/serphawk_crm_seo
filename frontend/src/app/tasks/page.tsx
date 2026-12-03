@@ -90,10 +90,23 @@ export default function TasksPage() {
       isClient ? Promise.resolve({ employees: [] }) : fetch(`${API_BASE_URL}/employees`).then(r => r.json()),
       isClient ? Promise.resolve({ clients: [] }) : fetch(`${API_BASE_URL}/clients`).then(r => r.json()),
     ]);
-    setTasks(tasksData.tasks || []);
+    const loadedTasks = tasksData.tasks || [];
+    setTasks(loadedTasks);
     setEmployees(e.employees || []);
     setClients(c.clients || []);
     setLoading(false);
+
+    // If query string has ?task=ID or ?id=ID, auto-open that task's detail modal
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const targetId = params.get('task') || params.get('id');
+      if (targetId) {
+        const found = loadedTasks.find((t: Task) => String(t.id) === String(targetId));
+        if (found) {
+          openDetail(found);
+        }
+      }
+    }
   }
 
   async function openDetail(task: Task) {

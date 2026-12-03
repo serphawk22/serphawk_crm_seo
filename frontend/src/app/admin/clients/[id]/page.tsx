@@ -1,7 +1,7 @@
 'use client';
 import LocalizedText from "@/components/LocalizedText";
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -31,11 +31,15 @@ import AiDataTab from './components/tabs/AiDataTab';
 import RecordEmailTab from '@/components/email/RecordEmailTab';
 import RecordFollowUpsTab from '@/components/followups/RecordFollowUpsTab';
 import LinkedContacts from '@/components/LinkedContacts';
+import { useTenantConfig } from '@/context/TenantConfigContext';
+import { FacilitatorShell } from '@/facilitator/crm/FacilitatorShell';
+import { CustomerMeetingTimeline } from '@/facilitator/meetings-ui';
 
 // ─── Tab definitions ───────────────────────────────────────────────────────────
 const TABS = [
   { key: 'overview',       label: 'Overview',       icon: LayoutDashboard },
   { key: 'contacts',       label: 'Contacts',        icon: Users           },
+  { key: 'meetings',       label: 'Meetings',        icon: CalendarClock   },
   { key: 'ai_data',        label: 'AI DATA',         icon: Brain           },
   { key: 'email',          label: 'EMAIL',           icon: Mail            },
   { key: 'followups',      label: 'Follow-ups',      icon: CalendarClock   },
@@ -748,6 +752,7 @@ export default function AdminClientDetailPage() {
   const [research, setResearch]           = useState<any>(null);
 
   // UI state
+  const { isOn } = useTenantConfig();
   const [activeTab, setActiveTab]         = useState('overview');
   const [timelineFilter, setTimelineFilter] = useState('all');
   const [pageLoading, setPageLoading]     = useState(true);
@@ -755,6 +760,10 @@ export default function AdminClientDetailPage() {
   const [isCreateUserOpen, setIsCreateUserOpen] = useState(false);
   const [newUserForm, setNewUserForm] = useState({ name: '', email: '', role: 'SalesManager', password: 'password123' });
   const [selectedActivity, setSelectedActivity] = useState<any>(null);
+
+  const visibleTabs = useMemo(() => {
+    return TABS.filter(t => t.key !== 'meetings' || isOn('facilitator'));
+  }, [isOn]);
 
   // Force light theme always — no dark mode on this page
   useEffect(() => {
@@ -964,7 +973,7 @@ export default function AdminClientDetailPage() {
           <main className="min-w-0">
             {/* Tab Bar - Premium Pill Style */}
             <div className="flex items-center gap-2 overflow-x-auto p-1.5 mb-6 bg-slate-100 dark:bg-zinc-800/80 rounded-2xl border border-slate-200 dark:border-zinc-700/60 scrollbar-thin w-fit max-w-full">
-              {TABS.map(({ key, label, icon: Icon }) => {
+              {visibleTabs.map(({ key, label, icon: Icon }: any) => {
                 const badge = tabBadges[key];
                 return (
                   <button
@@ -1031,6 +1040,11 @@ export default function AdminClientDetailPage() {
                 )}
                 {activeTab === 'email' && <RecordEmailTab kind="clients" recordId={id} />}
                 {activeTab === 'followups' && <RecordFollowUpsTab kind="client" recordId={id} />}
+                {activeTab === 'meetings' && isOn('facilitator') && (
+                  <FacilitatorShell>
+                    <CustomerMeetingTimeline companyId={`client:${id}`} />
+                  </FacilitatorShell>
+                )}
                 {activeTab === 'timeline' && (
                   <TimelineTab
                     timeline={timeline}

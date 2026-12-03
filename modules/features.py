@@ -13,6 +13,7 @@ Enforcement
     Anonymous requests (public webhooks, public store) and unscoped SuperAdmin requests are never gated.
   * Frontend: ``GET /me/features`` feeds the sidebar (frontend/src/context/TenantConfigContext.tsx).
 """
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -59,6 +60,15 @@ _FEATURES: List[Feature] = [
     _f("task_sheet", "Task Sheet", "Work", path_prefixes=("/task-sheet",)),
     _f("reports", "Reports", "Work", path_prefixes=("/reports",)),
     _f("meetings", "Meetings", "Work", path_prefixes=("/meetings",)),     # /meetings/history is the longer prefix: its own module
+    # Facilitator meetings add-on (addons/facilitator, its own database). Default from FACILITATOR_DEFAULT_ON (off unless set).
+    _f("facilitator", "AI Meeting Facilitator", "Work",
+       "Meeting scheduling, invitations and RSVPs, notes and minutes, tasks, AI summaries and reports.",
+       default_on=os.getenv("FACILITATOR_DEFAULT_ON", "false").strip().strip('"').lower() in ("1", "true", "yes", "on"),
+       path_prefixes=("/facilitator",),
+       public_prefixes=("/facilitator/api/v1/public/",)),
+    _f("facilitator_recall", "Recall.ai Meeting Bot", "Work",
+       "Optional Recall.ai meeting bot for online recording and multilingual transcription.",
+       default_on=False, parent_key="facilitator"),
     _f("calls", "Calls", "Work",
        path_prefixes=("/calls", "/scheduled-calls", "/voice-agent", "/calling-agent-logs"),
        path_regexes=(r"^/(clients|leads|contacts)/\d+/simulate-call$",),

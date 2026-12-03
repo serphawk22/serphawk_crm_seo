@@ -218,7 +218,7 @@ export default function TaskSheetPage() {
   };
 
   const getAuthHeaders = useCallback((extra: Record<string, string> = {}) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    const token = typeof window !== "undefined" ? (localStorage.getItem("crm_token") || localStorage.getItem("token")) : null;
     return {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...extra,
@@ -480,7 +480,7 @@ export default function TaskSheetPage() {
       };
       const res = await fetch(`${API_BASE_URL}/task-sheet/${e.id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
       if (res.ok) {
@@ -496,7 +496,10 @@ export default function TaskSheetPage() {
   const handleDeleteEntry = async (id: number) => {
     if (!confirm("Are you sure you want to delete this task entry?")) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/task-sheet/${id}`, { method: "DELETE" });
+      const res = await fetch(`${API_BASE_URL}/task-sheet/${id}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
       if (res.ok) {
         setMessage({ text: "Task entry deleted", type: "success" });
         loadEntries();
@@ -615,7 +618,15 @@ export default function TaskSheetPage() {
   const summarize = async () => {
     setSummaryBusy(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/task-sheet/ai-summary`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ period: filterDatePreset === "custom" ? "all" : filterDatePreset, ...(filterDatePreset === "custom" ? { work_date: customDate } : {}), ...(filterUser !== "all" ? { user_id: Number(filterUser) } : {}) }) });
+      const res = await fetch(`${API_BASE_URL}/task-sheet/ai-summary`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          period: filterDatePreset === "custom" ? "all" : filterDatePreset,
+          ...(filterDatePreset === "custom" ? { work_date: customDate } : {}),
+          ...(filterUser !== "all" ? { user_id: Number(filterUser) } : {})
+        })
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not generate summary");
       setTeamSummary(data.executive_summary);

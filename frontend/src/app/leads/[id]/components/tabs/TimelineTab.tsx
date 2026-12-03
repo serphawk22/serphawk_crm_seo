@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { History } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
@@ -43,6 +44,7 @@ export default function TimelineTab({ timeline, timelineFilter, onFilterChange }
     { key: 'milestone', label: t('timeline.milestones') },
     { key: 'file',      label: t('timeline.files')      },
     { key: 'activity',  label: t('timeline.activities') },
+    { key: 'meeting',   label: t('timeline.meetings') !== 'timeline.meetings' ? t('timeline.meetings') : 'Meetings' },
   ];
 
   const filtered = timelineFilter === 'all'
@@ -122,9 +124,26 @@ export default function TimelineTab({ timeline, timelineFilter, onFilterChange }
                                 <span className="text-[9px] text-slate-400 dark:text-slate-600 dark:text-zinc-300">• {ev.user}</span>
                               )}
                             </div>
-                            <p className="text-sm font-semibold text-slate-800 dark:text-zinc-100 dark:text-slate-200 truncate">{ev.title}</p>
+                            {ev.type === 'meeting' ? (
+                              <Link
+                                href={ev.link || `/facilitator/meetings/${ev.id}`}
+                                className="text-sm font-semibold text-slate-800 dark:text-zinc-100 dark:text-slate-200 truncate hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline block"
+                              >
+                                {ev.title}
+                              </Link>
+                            ) : (
+                              <p className="text-sm font-semibold text-slate-800 dark:text-zinc-100 dark:text-slate-200 truncate">{ev.title}</p>
+                            )}
                             {ev.detail && (
                               <p className="text-xs text-slate-500 dark:text-zinc-400 dark:text-slate-400 mt-0.5 line-clamp-2">{ev.detail}</p>
+                            )}
+                            {ev.type === 'meeting' && (
+                              <Link
+                                href={ev.link || `/facilitator/meetings/${ev.id}`}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline mt-1.5"
+                              >
+                                View meeting in Facilitator &rarr;
+                              </Link>
                             )}
                           </div>
                           {ev.date && (
