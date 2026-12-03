@@ -35,13 +35,16 @@ export default function OnboardingPage() {
 
     try {
       const savedUser = JSON.parse(localStorage.getItem("crm_user") || "{}");
+      const token = localStorage.getItem("crm_token");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Tenant-ID": String(savedUser.tenant_id),
+      };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
       
       const res = await fetch(`${API_BASE_URL}/onboarding`, {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "X-Tenant-ID": String(savedUser.tenant_id)
-        },
+        headers,
         body: JSON.stringify({ company, phone })
       });
       

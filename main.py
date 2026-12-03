@@ -3734,7 +3734,8 @@ def debug_user(email: str = "", session: Session = Depends(get_session)):
 
 @app.post("/login")
 def login(body: LoginRequest, session: Session = Depends(get_session)):
-    user = session.exec(select(User).where(User.email == body.email).execution_options(skip_tenant=True)).first()
+    normalized_email = (body.email or "").strip().lower()
+    user = session.exec(select(User).where(func.lower(User.email) == normalized_email).execution_options(skip_tenant=True)).first()
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not _verify_password(body.password, user):
@@ -3843,23 +3844,95 @@ class GoogleAuthRequest(BaseModel):
     company_name: Optional[str] = None
 
 
-@app.post("/auth/google")
-def auth_google(body: GoogleAuthRequest, session: Session = Depends(get_session)):
+class GoogleHandoffRequest(BaseModel):
+    handoff: str
+
+
+_USED_GOOGLE_HANDOFF_NONCES: dict[str, float] = {}
+
+
+def _google_client_credentials() -> tuple[str, str]:
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("NEXT_PUBLIC_GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    return client_id, client_secret
+
+
+def _allowed_google_client_ids() -> set[str]:
+    ids = {
+        (os.environ.get("GOOGLE_CLIENT_ID") or "").strip(),
+        (os.environ.get("NEXT_PUBLIC_GOOGLE_CLIENT_ID") or "").strip(),
+    }
+    ids.discard("")
+    return ids
+
+
+def _verify_google_access_token(access_token: str) -> dict:
     import requests
-    resp = requests.get("https://www.googleapis.com/oauth2/v3/userinfo",
-                        headers={"Authorization": f"Bearer {body.access_token}"})
+    if not access_token or not access_token.strip():
+        raise HTTPException(status_code=400, detail="Invalid Google token")
+
+    allowed_ids = _allowed_google_client_ids()
+    if allowed_ids:
+        try:
+            ti_resp = requests.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"access_token": access_token},
+                timeout=10,
+            )
+        except requests.RequestException:
+            raise HTTPException(status_code=503, detail="Unable to verify Google token right now. Please try again.")
+        if ti_resp.status_code != 200:
+            raise HTTPException(status_code=400, detail="Invalid Google token")
+        token_info = ti_resp.json() if hasattr(ti_resp, "json") else {}
+        if isinstance(token_info, dict) and ("aud" in token_info or "azp" in token_info or "expires_in" in token_info):
+            token_clients = {str(token_info.get("aud") or "").strip(), str(token_info.get("azp") or "").strip()}
+            if not (token_clients & allowed_ids):
+                raise HTTPException(status_code=400, detail="Invalid Google token audience")
+
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=10,
+        )
+    except requests.RequestException:
+        raise HTTPException(status_code=503, detail="Unable to reach Google sign-in service. Please try again.")
     if resp.status_code != 200:
         raise HTTPException(status_code=400, detail="Invalid Google token")
 
     user_info = resp.json()
-    email = user_info.get("email")
+    if user_info.get("email_verified") is False or str(user_info.get("email_verified", "")).lower() == "false":
+        raise HTTPException(status_code=400, detail="Google email address is not verified")
+    return user_info
+
+
+def _build_auth_response_for_user(user: User, session: Session, is_new_user: bool = False) -> dict:
+    result = _user_dict(user)
+    if user.role == "Client":
+        cp = session.exec(select(ClientProfile).where(
+            ClientProfile.userId == user.id)).first()
+        if cp:
+            result["client_id"] = cp.id
+    return {
+        "success": True,
+        "user": result,
+        "token": auth_tokens.issue_token(user.id, user.password),
+        "is_new_user": is_new_user,
+    }
+
+
+@app.post("/auth/google")
+def auth_google(body: GoogleAuthRequest, session: Session = Depends(get_session)):
+    user_info = _verify_google_access_token(body.access_token)
+    raw_email = (user_info.get("email") or "").strip()
+    email = raw_email.lower()
     name = user_info.get("name")
 
     if not email:
         raise HTTPException(
             status_code=400, detail="No email found from Google")
 
-    user = session.exec(select(User).where(User.email == email).execution_options(skip_tenant=True)).first()
+    user = session.exec(select(User).where(func.lower(User.email) == email).execution_options(skip_tenant=True)).first()
     is_new_user = False
     from modules.company_domains import request_company, check_user
     if request_company.get() and not user:
@@ -3878,19 +3951,117 @@ def auth_google(body: GoogleAuthRequest, session: Session = Depends(get_session)
                                                      company_name=(body.company_name or "").strip() or None)
         user = session.exec(select(User).where(User.id == out["admin_user_id"]).execution_options(skip_tenant=True)).first()
 
-    result = _user_dict(user)
-    if user.role == "Client":
-        cp = session.exec(select(ClientProfile).where(
-            ClientProfile.userId == user.id)).first()
-        if cp:
-            result["client_id"] = cp.id
+    return _build_auth_response_for_user(user, session, is_new_user=is_new_user)
 
-    return {
-        "success": True,
-        "user": result,
-        "token": auth_tokens.issue_token(user.id, user.password),
-        "is_new_user": is_new_user
-    }
+
+def _validated_frontend_origin(candidate: Optional[str], request: Request) -> str:
+    """Validate return_origin so OAuth callbacks only redirect to trusted SERP Hawk / local origins."""
+    from urllib.parse import urlparse
+    from modules.company_domains import base_domain
+    base = base_domain()
+    default_origin = os.getenv("FRONTEND_URL", f"https://{base}").rstrip("/")
+    for raw in (candidate, request.headers.get("origin"), request.headers.get("referer")):
+        if not raw:
+            continue
+        try:
+            parsed = urlparse(raw)
+        except Exception:
+            continue
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            continue
+        host = parsed.hostname.lower()
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if host == base or host.endswith(f".{base}"):
+            return origin
+        if parsed.scheme == "http" and (host in ("localhost", "127.0.0.1") or host.endswith(".localhost")):
+            return origin
+    company_host = (request.headers.get("x-company-host") or "").strip().lower()
+    if company_host and (company_host == base or company_host.endswith(f".{base}")):
+        return f"https://{company_host}"
+    return default_origin
+
+
+def _google_oauth_callback_uri(request: Request, return_origin: str) -> str:
+    """Return the Google Cloud Console whitelisted callback URI matching this environment."""
+    from urllib.parse import urlparse
+    from modules.company_domains import base_domain
+    parsed_return = urlparse(return_origin)
+    return_host = (parsed_return.hostname or "").lower()
+    is_local = return_host in ("localhost", "127.0.0.1") or return_host.endswith(".localhost")
+    via_proxy = bool(request.headers.get("x-company-host"))
+    if is_local:
+        if via_proxy or parsed_return.port == 3000:
+            return "http://localhost:3000/api/backend/auth/google/callback"
+        return "http://localhost:8000/auth/google/callback"
+    if via_proxy:
+        return f"https://{base_domain()}/api/backend/auth/google/callback"
+    backend_base = os.getenv("BACKEND_PUBLIC_URL", "https://crmbackend.serphawk.in").rstrip("/")
+    return f"{backend_base}/auth/google/callback"
+
+
+@app.get("/auth/google/sso")
+def google_sso_start(request: Request, return_origin: Optional[str] = None):
+    """Start redirect-based Google Sign-In via the central whitelisted callback (supports all *.serphawk.in subdomains)."""
+    from urllib.parse import urlencode
+    from modules.company_domains import request_company
+    client_id, client_secret = _google_client_credentials()
+    safe_origin = _validated_frontend_origin(return_origin, request)
+    if not client_id or not client_secret:
+        return RedirectResponse(url=f"{safe_origin}/login?google_error=missing_google_config")
+
+    company = request_company.get()
+    callback_uri = _google_oauth_callback_uri(request, safe_origin)
+    state = auth_tokens.sign_payload({
+        "purpose": "google_oauth_state",
+        "mode": "sso",
+        "tenant_id": company["tenant_id"] if company else None,
+        "company_host": company["host"] if company else None,
+        "return_origin": safe_origin,
+        "redirect_uri": callback_uri,
+    }, ttl=600)
+    params = urlencode({
+        "client_id": client_id,
+        "redirect_uri": callback_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "prompt": "select_account",
+        "state": state,
+    })
+    return RedirectResponse(url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+
+@app.post("/auth/google/handoff")
+def google_sso_handoff(body: GoogleHandoffRequest, session: Session = Depends(get_session)):
+    """Exchange a short-lived single-use Google SSO handoff token on a company workspace subdomain."""
+    import time
+    now = time.time()
+    # Prune expired nonces
+    for k, exp_ts in list(_USED_GOOGLE_HANDOFF_NONCES.items()):
+        if exp_ts < now:
+            _USED_GOOGLE_HANDOFF_NONCES.pop(k, None)
+
+    payload = auth_tokens.verify_payload(body.handoff, purpose="google_sso_handoff")
+    if not payload:
+        raise HTTPException(status_code=400, detail="Google sign-in session expired. Please try again.")
+    nonce = str(payload.get("nonce") or "")
+    if not nonce or nonce in _USED_GOOGLE_HANDOFF_NONCES:
+        raise HTTPException(status_code=400, detail="Google sign-in token was already used. Please sign in again.")
+    _USED_GOOGLE_HANDOFF_NONCES[nonce] = float(payload.get("exp", now + 90))
+
+    from modules.company_domains import request_company, check_user
+    company = request_company.get()
+    expected_host = payload.get("company_host")
+    if expected_host and company and company["host"] != expected_host:
+        raise HTTPException(status_code=403, detail="Google sign-in host mismatch")
+
+    uid = payload.get("uid")
+    user = session.exec(select(User).where(User.id == uid).execution_options(skip_tenant=True)).first()
+    if not user or auth_tokens.password_fingerprint(user.password) != payload.get("pv"):
+        raise HTTPException(status_code=401, detail="Account not found")
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="This account has been switched off. Contact your administrator.")
+    check_user(user, login=True)
+    return _build_auth_response_for_user(user, session, is_new_user=bool(payload.get("is_new_user", False)))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -20861,14 +21032,14 @@ def get_work_queue(
 # ──────────────────────────────────────────────────────
 
 
-os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
-
-
-def get_google_oauth_flow(state=None):
+def get_google_oauth_flow(redirect_uri: str, state=None):
+    client_id, client_secret = _google_client_credentials()
+    if redirect_uri.startswith(("http://localhost", "http://127.0.0.1")):
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
     client_config = {
         "web": {
-            "client_id": os.environ.get("GOOGLE_CLIENT_ID", ""),
-            "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET", ""),
+            "client_id": client_id,
+            "client_secret": client_secret,
             "auth_uri": "https://accounts.google.com/o/oauth2/auth",
             "token_uri": "https://oauth2.googleapis.com/token",
         }
@@ -20876,28 +21047,128 @@ def get_google_oauth_flow(state=None):
     return Flow.from_client_config(
         client_config,
         scopes=['https://www.googleapis.com/auth/gmail.readonly'],
-        redirect_uri="http://localhost:8000/auth/google/callback"
+        redirect_uri=redirect_uri,
+        state=state,
     )
 
 
 @app.get("/auth/google/login")
-def google_oauth_login(user_id: int):
-    if not os.environ.get("GOOGLE_CLIENT_ID"):
-        return RedirectResponse(url=f"http://localhost:3000/admin/settings?error=Missing_Google_Keys")
+def google_oauth_login(user_id: int, request: Request, return_origin: Optional[str] = None):
+    safe_origin = _validated_frontend_origin(return_origin, request)
+    client_id, client_secret = _google_client_credentials()
+    if not client_id or not client_secret:
+        return RedirectResponse(url=f"{safe_origin}/admin/settings?error=Missing_Google_Keys")
 
-    flow = get_google_oauth_flow()
-    authorization_url, state = flow.authorization_url(
+    redirect_uri = _google_oauth_callback_uri(request, safe_origin)
+    signed_state = auth_tokens.sign_payload({
+        "purpose": "google_oauth_state",
+        "mode": "gmail",
+        "user_id": int(user_id),
+        "return_origin": safe_origin,
+        "redirect_uri": redirect_uri,
+    }, ttl=600)
+    flow = get_google_oauth_flow(redirect_uri=redirect_uri)
+    authorization_url, _ = flow.authorization_url(
         access_type='offline',
         include_granted_scopes='true',
         prompt='consent',
-        state=str(user_id)
+        state=signed_state,
     )
     return RedirectResponse(url=authorization_url)
 
 
 @app.get("/auth/google/callback")
-def google_oauth_callback(state: str, code: str, session: Session = Depends(get_session)):
-    flow = get_google_oauth_flow()
+def google_oauth_callback(
+    request: Request,
+    state: Optional[str] = None,
+    code: Optional[str] = None,
+    error: Optional[str] = None,
+    session: Session = Depends(get_session),
+):
+    import requests as _requests
+    import secrets as _secrets
+    from urllib.parse import urlencode
+
+    state_data = auth_tokens.verify_payload(state, purpose="google_oauth_state")
+    safe_origin = (state_data or {}).get("return_origin") or _validated_frontend_origin(None, request)
+    mode = (state_data or {}).get("mode")
+
+    if error or not code or not state_data:
+        target_path = "/login?google_error=cancelled" if mode == "sso" else "/admin/settings?error=Google_OAuth_Failed"
+        return RedirectResponse(url=f"{safe_origin}{target_path}")
+
+    redirect_uri = state_data.get("redirect_uri") or _google_oauth_callback_uri(request, safe_origin)
+    client_id, client_secret = _google_client_credentials()
+
+    if mode == "sso":
+        try:
+            tok_resp = _requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                timeout=10,
+            )
+        except _requests.RequestException:
+            return RedirectResponse(url=f"{safe_origin}/login?google_error=service_unavailable")
+        if tok_resp.status_code != 200:
+            return RedirectResponse(url=f"{safe_origin}/login?google_error=token_exchange_failed")
+
+        access_token = (tok_resp.json() or {}).get("access_token")
+        try:
+            user_info = _verify_google_access_token(access_token)
+        except HTTPException:
+            return RedirectResponse(url=f"{safe_origin}/login?google_error=invalid_token")
+
+        email = (user_info.get("email") or "").strip().lower()
+        name = user_info.get("name")
+        if not email:
+            return RedirectResponse(url=f"{safe_origin}/login?google_error=no_email")
+
+        user = session.exec(select(User).where(func.lower(User.email) == email).execution_options(skip_tenant=True)).first()
+        company_tid = state_data.get("tenant_id")
+        company_host = state_data.get("company_host")
+        is_new_user = False
+
+        if company_tid is not None:
+            if not user:
+                return RedirectResponse(url=f"{safe_origin}/login?google_error=no_company_account")
+            if not user.is_active:
+                return RedirectResponse(url=f"{safe_origin}/login?google_error=account_inactive")
+            if str(user.role).lower() == "superadmin" or user.tenant_id != company_tid:
+                return RedirectResponse(url=f"{safe_origin}/login?google_error=wrong_company")
+        else:
+            if user and not user.is_active:
+                return RedirectResponse(url=f"{safe_origin}/login?google_error=account_inactive")
+            if not user:
+                from modules import demo_accounts
+                is_new_user = True
+                out = demo_accounts.create_self_service_demo(
+                    session,
+                    name=name or email,
+                    email=email,
+                    password_hash=_hash_password(os.urandom(16).hex()),
+                    model="b2b",
+                    company_name=None,
+                )
+                user = session.exec(select(User).where(User.id == out["admin_user_id"]).execution_options(skip_tenant=True)).first()
+
+        handoff = auth_tokens.sign_payload({
+            "purpose": "google_sso_handoff",
+            "uid": user.id,
+            "pv": auth_tokens.password_fingerprint(user.password),
+            "company_host": company_host,
+            "is_new_user": is_new_user,
+            "nonce": _secrets.token_urlsafe(16),
+        }, ttl=90)
+        return RedirectResponse(url=f"{safe_origin}/login?{urlencode({'google_handoff': handoff})}")
+
+    # Default mode == "gmail" (Email Tracker OAuth integration)
+    flow = get_google_oauth_flow(redirect_uri=redirect_uri, state=state)
     flow.fetch_token(code=code)
     credentials = flow.credentials
 
@@ -20905,13 +21176,19 @@ def google_oauth_callback(state: str, code: str, session: Session = Depends(get_
     profile = service.users().getProfile(userId='me').execute()
     email_address = profile['emailAddress']
 
-    user_id = int(state)
-    integration = session.query(EmailIntegration).filter_by(
-        user_id=user_id, email_address=email_address).first()
+    user_id = int(state_data["user_id"])
+    owner = session.exec(select(User).where(User.id == user_id).execution_options(skip_tenant=True)).first()
+    integration = session.exec(
+        select(EmailIntegration).where(
+            EmailIntegration.user_id == user_id,
+            EmailIntegration.email_address == email_address,
+        ).execution_options(skip_tenant=True)
+    ).first()
 
     if not integration:
         integration = EmailIntegration(
             user_id=user_id,
+            tenant_id=owner.tenant_id if owner else 1,
             email_address=email_address,
             provider="Gmail",
             status="Connected"
@@ -20923,7 +21200,7 @@ def google_oauth_callback(state: str, code: str, session: Session = Depends(get_
     integration.token_expiry = credentials.expiry
     session.commit()
 
-    return RedirectResponse(url="http://localhost:3000/admin/settings")
+    return RedirectResponse(url=f"{safe_origin}/admin/settings?gmail_connected=1")
 
 
 @app.get("/email-integrations")
@@ -20943,12 +21220,13 @@ def sync_email_integration(integration_id: int, session: Session = Depends(get_s
         raise HTTPException(
             status_code=400, detail="Missing OAuth token. Please reconnect.")
 
+    client_id, client_secret = _google_client_credentials()
     creds = Credentials(
         token=integration.access_token,
         refresh_token=integration.refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ.get("GOOGLE_CLIENT_ID"),
-        client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+        client_id=client_id,
+        client_secret=client_secret,
     )
 
     if creds.expired and creds.refresh_token:
@@ -23666,8 +23944,9 @@ class OnboardingRequest(BaseModel):
 
 @app.post("/onboarding")
 def complete_onboarding(body: OnboardingRequest, session: Session = Depends(get_session)):
+    user_id = current_salesperson_id.get()
     tenant_id = current_tenant_id.get()
-    if not tenant_id:
+    if not user_id or not tenant_id:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     tenant = session.get(Tenant, tenant_id)

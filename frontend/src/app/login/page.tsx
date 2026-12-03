@@ -11,7 +11,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import LanguageSelector from "@/components/LanguageSelector";
 import AuthThemeToggle from "@/components/AuthThemeToggle";
 import { useCompanyBrand } from "@/components/CompanyBoundary";
-import { loginError, platformLogin, platformOrigin } from "@/lib/authRoutes";
+import { loginError, platformLogin, platformOrigin, postAuthDestination, requiresRedirectGoogleSso } from "@/lib/authRoutes";
 
 export default function LoginPage() {
   const brand = useCompanyBrand();
@@ -38,6 +38,57 @@ export default function LoginPage() {
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window === "undefined" || !window.location?.search) return;
+    const params = new URLSearchParams(window.location.search);
+    const googleErr = params.get("google_error");
+    const googleHandoff = params.get("google_handoff");
+    if (!googleErr && !googleHandoff) return;
+
+    if (window.history?.replaceState) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    if (googleErr) {
+      if (googleErr === "wrong_company") {
+        const failure = loginError({ code: "wrong_company" }, "Sign in failed");
+        redirectToPlatform(failure.message);
+      } else if (googleErr === "no_company_account") {
+        setError("Ask this company's administrator for an account");
+      } else if (googleErr === "account_inactive") {
+        setError("This account has been switched off. Contact your administrator.");
+      } else if (googleErr === "missing_google_config") {
+        setError("Google Sign-In is not configured on the server yet.");
+      } else if (googleErr !== "cancelled") {
+        setError("Google Login failed. Please try again.");
+      }
+      return;
+    }
+
+    if (googleHandoff) {
+      setGoogleSubmitting(true);
+      fetch(`${API_BASE_URL}/auth/google/handoff`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ handoff: googleHandoff }),
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const failure = loginError(data.detail, "Google login failed");
+            if (failure.wrongCompany) { redirectToPlatform(failure.message); return; }
+            throw new Error(failure.message);
+          }
+          localStorage.setItem("crm_user", JSON.stringify(data.user));
+          if (data.token) localStorage.setItem("crm_token", data.token);
+          window.location.replace(postAuthDestination(data.user?.role, data.is_new_user));
+        })
+        .catch((err: any) => {
+          setError(err.message || "An error occurred with Google Login.");
+        })
+        .finally(() => {
+          setGoogleSubmitting(false);
+        });
+    }
   }, []);
 
   const googleLogin = useGoogleLogin({
@@ -63,7 +114,7 @@ export default function LoginPage() {
         localStorage.setItem("crm_user", JSON.stringify(data.user));
         if (data.token) localStorage.setItem("crm_token", data.token);
 
-        window.location.replace(data.is_new_user ? "/onboarding" : "/");
+        window.location.replace(postAuthDestination(data.user?.role, data.is_new_user));
       } catch (err: any) {
         setError(err.message || "An error occurred with Google Login.");
       } finally {
@@ -74,6 +125,17 @@ export default function LoginPage() {
       setError("Google Login failed. Please try again.");
     }
   });
+
+  const handleGoogleSignIn = () => {
+    setError("");
+    if (typeof window !== "undefined" && requiresRedirectGoogleSso(window.location?.hostname)) {
+      setGoogleSubmitting(true);
+      const originParam = encodeURIComponent(window.location.origin);
+      window.location.assign(`${API_BASE_URL}/auth/google/sso?return_origin=${originParam}`);
+      return;
+    }
+    googleLogin();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -350,7 +412,7 @@ export default function LoginPage() {
               {/* Google Button */}
               <button
                 type="button"
-                onClick={() => googleLogin()}
+                onClick={handleGoogleSignIn}
                 disabled={googleSubmitting || redirecting}
                 className="w-full py-2.5 bg-white hover:bg-slate-50 border border-slate-200 shadow-sm text-slate-700 hover:text-slate-900 dark:bg-[#22222C] dark:hover:bg-[#282836] dark:border-[#30303A] dark:text-[#FFFFFF] rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2.5 disabled:opacity-60 active:scale-[0.98] cursor-pointer"
               >

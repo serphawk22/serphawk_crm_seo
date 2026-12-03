@@ -4,7 +4,7 @@ import LocalizedText from "@/components/LocalizedText";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useGoogleLogin } from "@react-oauth/google";
-import { loginError } from "@/lib/authRoutes";
+import { loginError, postAuthDestination } from "@/lib/authRoutes";
 import { API_BASE_URL } from "@/config";
 import { Lock, Mail, Loader2, Eye, EyeOff, ArrowRight, Sparkles, ShieldCheck, User as UserIcon, Building2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -80,7 +80,7 @@ export default function SignupPage() {
         localStorage.setItem("crm_user", JSON.stringify(data.user));
         if (data.token) localStorage.setItem("crm_token", data.token);
         
-        window.location.replace(data.is_new_user ? "/onboarding" : "/");
+        window.location.replace(postAuthDestination(data.user?.role, data.is_new_user));
       } catch (err: any) {
         setError(err.message || "An error occurred with Google Login.");
       } finally {
