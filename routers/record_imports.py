@@ -64,7 +64,7 @@ CORE_NORMALIZED_KEYS = set(ALIASES.keys())
 
 def normalize_phone_key(raw: Optional[str]) -> Optional[str]:
     """Strictly normalize phone number to canonical digits for duplicate matching.
-    
+
     Extracts digits only. Rejects invalid dummy numbers (e.g. all repeating digits,
     sequential digits, strings with fewer than 7 digits). Returns the significant
     digits (last 10 digits for 10+ digit phone numbers) to ensure robust matching across
@@ -89,7 +89,7 @@ def normalize_phone_key(raw: Optional[str]) -> Optional[str]:
 
 def normalize_email_key(raw: Optional[str]) -> Optional[str]:
     """Strictly normalize email address for duplicate matching.
-    
+
     Lowercases, strips whitespace, and requires valid email format with '@' and domain dot.
     Ignores placeholders like none@..., test@..., n/a, etc.
     """
