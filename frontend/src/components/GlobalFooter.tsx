@@ -41,6 +41,24 @@ export default function GlobalFooter() {
           >
             Knowledge Hub &amp; Blogs
           </a>
+          <span className="text-slate-300 dark:text-zinc-700">•</span>
+          <a
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
+          >
+            Privacy
+          </a>
+          <span className="text-slate-300 dark:text-zinc-700">•</span>
+          <a
+            href="/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
+          >
+            Terms
+          </a>
         </div>
       </div>
     </footer>
