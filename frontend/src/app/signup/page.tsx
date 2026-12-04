@@ -481,6 +481,17 @@ export default function SignupPage() {
                       <LocalizedText text={"Sign in"} />
                     </Link>
                   </p>
+                  <p className="text-center text-[11px] text-slate-400 dark:text-[#A1A1AA]/80 mt-1">
+                    By signing up, you agree to our{" "}
+                    <Link href="/terms" className="underline underline-offset-2 hover:text-indigo-600 dark:hover:text-indigo-400">
+                      Terms of Service
+                    </Link>{" "}
+                    and{" "}
+                    <Link href="/privacy" className="underline underline-offset-2 hover:text-indigo-600 dark:hover:text-indigo-400">
+                      Privacy Policy
+                    </Link>
+                    .
+                  </p>
                 </motion.form>
               ) : (
                 <motion.div

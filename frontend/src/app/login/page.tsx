@@ -440,6 +440,15 @@ export default function LoginPage() {
                 {t("Create a demo workspace sign-up")}
               </Link>
             </p>
+            <div className="mt-3 flex items-center justify-center gap-3 text-[11px] text-slate-400 dark:text-[#A1A1AA]/80">
+              <Link href="/privacy" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                {t("Privacy Policy")}
+              </Link>
+              <span>•</span>
+              <Link href="/terms" className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                {t("Terms of Service")}
+              </Link>
+            </div>
 
           </div>
 

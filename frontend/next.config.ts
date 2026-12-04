@@ -40,7 +40,12 @@ if (process.env.NODE_ENV !== "production") {
 
 const nextConfig: NextConfig = {
   async redirects() {
-    return [{ source: "/showcase/index.html", destination: "/showcase", permanent: true }];
+    return [
+      { source: "/showcase/index.html", destination: "/showcase", permanent: true },
+      { source: "/privacy-policy", destination: "/privacy", permanent: true },
+      { source: "/terms-of-service", destination: "/terms", permanent: true },
+      { source: "/terms-and-conditions", destination: "/terms", permanent: true },
+    ];
   },
   async rewrites() {
     return [

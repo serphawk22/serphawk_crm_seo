@@ -224,7 +224,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const route = usePathname();
-  if (route === "/product-guide") {
+  if (route === "/product-guide" || route === "/privacy" || route === "/terms") {
     return <html lang="en"><body className={inter.className} style={{ paddingBottom: 0 }}>{children}</body></html>;
   }
   if (route === "/leadformpage") return <html lang="en"><body className={inter.className}><CompanyBoundary>{children}</CompanyBoundary></body></html>;

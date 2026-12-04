@@ -20,6 +20,11 @@ export function isPublicPage(path: string | null | undefined) {
       "/demo",
       "/demo-account",
       "/product-guide",
+      "/privacy",
+      "/privacy-policy",
+      "/terms",
+      "/terms-of-service",
+      "/terms-and-conditions",
       "/shop",
       "/storefront",
       "/blogs"
