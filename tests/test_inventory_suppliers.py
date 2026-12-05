@@ -1,3 +1,4 @@
+from unittest import mock
 from sqlmodel import Session, select
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
@@ -6,6 +7,10 @@ from database import InventoryItem, InventorySupplier, User
 
 class SupplierAssignment(TenantIsolationBase):
     def setUp(self):
+        from modules import auto_calling
+        p_ac = mock.patch.object(auto_calling, "_enqueue")
+        p_ac.start()
+        self.addCleanup(p_ac.stop)
         super().setUp()
         with Session(S.ENGINE) as session:
             self.items = []
@@ -62,3 +67,42 @@ class SupplierAssignment(TenantIsolationBase):
         response = self.client.get("/inventory/supplier-accounts", headers=self.as_tenant(2))
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([row["id"] for row in response.json()["suppliers"]], [self.account])
+
+    def test_existing_supplier_matched_by_name_reuses_account_without_new_credentials(self):
+        response = self.assign(0, supplier_name="  existing supplier  ", supplier_email="")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["supplier_user_id"], self.account)
+        self.assertEqual(body["supplier_email"], "supplier@x.test")
+        self.assertFalse(body["credentials_created"])
+        self.assertTrue(body["existing_reused"])
+        self.assertNotIn("login_password", body)
+
+    def test_legacy_existing_supplier_does_not_mint_new_account_when_reused(self):
+        with Session(S.ENGINE) as session:
+            legacy = InventorySupplier(
+                tenant_id=2,
+                item_id=self.items[0],
+                supplier_name="Legacy Vendor",
+                supplier_email="legacy@x.test",
+                supplier_user_id=None,
+            )
+            session.add(legacy)
+            session.commit()
+            session.refresh(legacy)
+            legacy_id = legacy.id
+
+        by_id = self.assign(1, existing_supplier_id=legacy_id)
+        self.assertEqual(by_id.status_code, 200, by_id.text)
+        self.assertFalse(by_id.json()["credentials_created"])
+        self.assertTrue(by_id.json()["existing_reused"])
+        self.assertNotIn("login_password", by_id.json())
+
+        by_email = self.assign(0, lot_number="LOT-2", supplier_name="Legacy Vendor", supplier_email="LEGACY@x.test")
+        self.assertEqual(by_email.status_code, 200, by_email.text)
+        self.assertFalse(by_email.json()["credentials_created"])
+        self.assertTrue(by_email.json()["existing_reused"])
+        with Session(S.ENGINE) as session:
+            self.assertIsNone(
+                session.exec(select(User).where(User.email == "legacy@x.test")).first()
+            )

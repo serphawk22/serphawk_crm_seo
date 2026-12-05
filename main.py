@@ -23095,8 +23095,19 @@ def delete_inventory_item(item_id: int, session: Session = Depends(get_session))
 @app.get("/inventory/supplier-accounts")
 def supplier_accounts(session: Session = Depends(get_session)):
     _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Demo"])
-    users = session.exec(select(User).where(User.tenant_id == current_tenant_id.get(), User.role == "Supplier", User.is_active == True)).all()
-    return {"suppliers": [{"id": user.id, "name": user.name, "email": user.email} for user in users]}
+    users = session.exec(
+        select(User).where(
+            User.tenant_id == current_tenant_id.get(),
+            func.lower(func.trim(User.role)) == "supplier",
+            User.is_active == True,
+        )
+    ).all()
+    return {
+        "suppliers": [
+            {"id": user.id, "name": (user.name or user.email or "").strip(), "email": user.email}
+            for user in users
+        ]
+    }
 
 
 @app.post("/inventory/{item_id}/suppliers")
@@ -23108,51 +23119,189 @@ def add_supplier(item_id: int, data: InventorySupplierCreate, session: Session =
     from modules.record_duplicates import lock_company
     lock_company(session, item.tenant_id)
     values = data.model_dump(exclude={"supplier_user_id", "existing_supplier_id"})
+    clean_name = (values.get("supplier_name") or "").strip()
+    values["supplier_name"] = clean_name
     values["lot_number"] = (data.lot_number or "").strip() or None
+
     account_id = data.supplier_user_id
+    existing_reused = False
     if data.existing_supplier_id:
         existing = session.get(InventorySupplier, data.existing_supplier_id)
-        if not existing:
+        if not existing or existing.tenant_id != item.tenant_id:
             raise HTTPException(status_code=404, detail="Supplier not found in this company")
-        account_id = existing.supplier_user_id
-        values.update(supplier_name=existing.supplier_name, supplier_email=existing.supplier_email)
+        existing_reused = True
+        account_id = account_id or existing.supplier_user_id
+        values.update(
+            supplier_name=(existing.supplier_name or clean_name).strip(),
+            supplier_email=existing.supplier_email,
+        )
+        if not values.get("supplier_brand") and existing.supplier_brand:
+            values["supplier_brand"] = existing.supplier_brand
+
     account = session.get(User, account_id) if account_id else None
     if account_id and (not account or account.tenant_id != item.tenant_id):
         raise HTTPException(status_code=404, detail="Supplier account not found in this company")
+
     email = (values.get("supplier_email") or "").strip().lower()
     generated_password = None
     if account:
-        if (account.role or "").lower() != "supplier" or not account.is_active:
+        if (account.role or "").strip().lower() != "supplier" or not account.is_active:
             raise HTTPException(status_code=409, detail="Select an active Supplier account")
-        values.update(supplier_email=account.email, supplier_name=account.name or values["supplier_name"])
+        existing_reused = True
+        values.update(
+            supplier_email=account.email,
+            supplier_name=(account.name or values["supplier_name"]).strip(),
+        )
     elif email:
         # Email availability is global; a foreign or non-supplier account is never changed.
-        account = session.exec(select(User).where(func.lower(User.email) == email).execution_options(skip_tenant=True)).first()
-        if account and (account.tenant_id != item.tenant_id or (account.role or "").lower() != "supplier" or not account.is_active):
+        account = session.exec(
+            select(User).where(func.lower(func.trim(User.email)) == email).execution_options(skip_tenant=True)
+        ).first()
+        if account and (account.tenant_id != item.tenant_id or (account.role or "").strip().lower() != "supplier" or not account.is_active):
             raise HTTPException(status_code=409, detail="Email is unavailable for a supplier account in this company")
-        if not account:
-            generated_password = _generate_unique_password()
-            password_hash = _hash_password(generated_password)
-            account = User(email=email, password=password_hash, hashed_password=password_hash, name=values["supplier_name"], role="Supplier", tenant_id=item.tenant_id, is_active=True, status="Active")
-            session.add(account); session.flush()
-        values["supplier_email"] = account.email
-    query = select(InventorySupplier).where(InventorySupplier.item_id == item_id, InventorySupplier.lot_number == values["lot_number"])
+        if account:
+            existing_reused = True
+            values["supplier_email"] = account.email
+        else:
+            existing_by_email = session.exec(
+                select(InventorySupplier).where(
+                    InventorySupplier.tenant_id == item.tenant_id,
+                    func.lower(func.trim(InventorySupplier.supplier_email)) == email,
+                )
+            ).first()
+            if existing_by_email:
+                existing_reused = True
+                if existing_by_email.supplier_user_id:
+                    linked_acc = session.get(User, existing_by_email.supplier_user_id)
+                    if linked_acc and linked_acc.tenant_id == item.tenant_id and (linked_acc.role or "").strip().lower() == "supplier" and linked_acc.is_active:
+                        account = linked_acc
+                values["supplier_email"] = account.email if account else existing_by_email.supplier_email
+            elif not existing_reused:
+                generated_password = _generate_unique_password()
+                password_hash = _hash_password(generated_password)
+                account = User(
+                    email=email,
+                    password=password_hash,
+                    hashed_password=password_hash,
+                    name=values["supplier_name"],
+                    role="Supplier",
+                    tenant_id=item.tenant_id,
+                    is_active=True,
+                    status="Active",
+                )
+                session.add(account)
+                session.flush()
+                values["supplier_email"] = account.email
+    elif clean_name:
+        # No email and no explicit IDs provided: reuse an existing supplier or supplier account with the same name in this company.
+        name_account = session.exec(
+            select(User).where(
+                User.tenant_id == item.tenant_id,
+                func.lower(func.trim(User.role)) == "supplier",
+                User.is_active == True,
+                func.lower(func.trim(User.name)) == clean_name.lower(),
+            )
+        ).first()
+        if name_account:
+            account = name_account
+            existing_reused = True
+            values.update(
+                supplier_email=account.email,
+                supplier_name=(account.name or clean_name).strip(),
+            )
+        else:
+            existing_by_name = session.exec(
+                select(InventorySupplier).where(
+                    InventorySupplier.tenant_id == item.tenant_id,
+                    func.lower(func.trim(InventorySupplier.supplier_name)) == clean_name.lower(),
+                )
+            ).first()
+            if existing_by_name:
+                existing_reused = True
+                if existing_by_name.supplier_user_id:
+                    linked_acc = session.get(User, existing_by_name.supplier_user_id)
+                    if linked_acc and linked_acc.tenant_id == item.tenant_id and (linked_acc.role or "").strip().lower() == "supplier" and linked_acc.is_active:
+                        account = linked_acc
+                        values["supplier_email"] = account.email
+                elif existing_by_name.supplier_email:
+                    values["supplier_email"] = existing_by_name.supplier_email
+                    email_acc = session.exec(
+                        select(User).where(func.lower(func.trim(User.email)) == existing_by_name.supplier_email.strip().lower()).execution_options(skip_tenant=True)
+                    ).first()
+                    if email_acc and email_acc.tenant_id == item.tenant_id and (email_acc.role or "").strip().lower() == "supplier" and email_acc.is_active:
+                        account = email_acc
+                        values["supplier_email"] = account.email
+                if not values.get("supplier_brand") and existing_by_name.supplier_brand:
+                    values["supplier_brand"] = existing_by_name.supplier_brand
+
+    # Backfill unlinked supplier records in the same company that share this supplier account's email
+    if account and account.email:
+        unlinked_rows = session.exec(
+            select(InventorySupplier).where(
+                InventorySupplier.tenant_id == item.tenant_id,
+                InventorySupplier.supplier_user_id == None,
+                func.lower(func.trim(InventorySupplier.supplier_email)) == account.email.strip().lower(),
+            )
+        ).all()
+        for row in unlinked_rows:
+            row.supplier_user_id = account.id
+            session.add(row)
+
+    lot_query = select(InventorySupplier).where(
+        InventorySupplier.item_id == item_id,
+        InventorySupplier.lot_number == values["lot_number"],
+    )
     if account:
-        query = query.where(InventorySupplier.supplier_user_id == account.id)
+        supplier = session.exec(lot_query.where(InventorySupplier.supplier_user_id == account.id)).first()
+        if not supplier:
+            supplier = session.exec(
+                lot_query.where(
+                    InventorySupplier.supplier_user_id == None,
+                    func.lower(func.trim(InventorySupplier.supplier_name)) == values["supplier_name"].strip().lower(),
+                )
+            ).first()
+            if supplier:
+                supplier.supplier_user_id = account.id
+                supplier.supplier_email = account.email
+                session.add(supplier)
+    elif values.get("supplier_email"):
+        supplier = session.exec(
+            lot_query.where(
+                func.lower(func.trim(InventorySupplier.supplier_email)) == values["supplier_email"].strip().lower(),
+            )
+        ).first()
     else:
-        query = query.where(func.lower(InventorySupplier.supplier_name) == values["supplier_name"].strip().lower(), InventorySupplier.supplier_user_id == None)
-    supplier = session.exec(query).first()
+        supplier = session.exec(
+            lot_query.where(
+                func.lower(func.trim(InventorySupplier.supplier_name)) == values["supplier_name"].strip().lower(),
+                InventorySupplier.supplier_user_id == None,
+            )
+        ).first()
+
     already_linked = supplier is not None
     if not supplier:
-        supplier = InventorySupplier(item_id=item_id, tenant_id=item.tenant_id, supplier_user_id=account.id if account else None, **values)
+        supplier = InventorySupplier(
+            item_id=item_id,
+            tenant_id=item.tenant_id,
+            supplier_user_id=account.id if account else None,
+            **values,
+        )
         # Never persist plaintext passwords in the database; only hash on User and return one-time in response
         supplier.login_password = None
         if generated_password:
             supplier.credentials_sent = False
         session.add(supplier)
-    session.commit(); session.refresh(supplier)
-    result = {"id": supplier.id, "supplier_name": supplier.supplier_name, "supplier_email": supplier.supplier_email, "supplier_user_id": supplier.supplier_user_id,
-              "credentials_created": bool(generated_password), "already_linked": already_linked}
+    session.commit()
+    session.refresh(supplier)
+    result = {
+        "id": supplier.id,
+        "supplier_name": supplier.supplier_name,
+        "supplier_email": supplier.supplier_email,
+        "supplier_user_id": supplier.supplier_user_id,
+        "credentials_created": bool(generated_password),
+        "already_linked": already_linked,
+        "existing_reused": bool(existing_reused or already_linked or (account and not generated_password)),
+    }
     if generated_password:
         result.update(login_email=account.email, login_password=generated_password)
     return result
@@ -23346,8 +23495,13 @@ def supplier_add_item(req: SupplierAddItemRequest, session: Session = Depends(ge
             )
 
     # Check if a user for this supplier exists to grab ID
-    user = session.exec(select(User).where(User.email == req.supplier_email).where(
-        User.tenant_id == tenant_id)).first()
+    clean_req_email = (req.supplier_email or "").strip().lower()
+    user = session.exec(
+        select(User).where(
+            func.lower(func.trim(User.email)) == clean_req_email,
+            User.tenant_id == tenant_id,
+        )
+    ).first() if clean_req_email else None
     supplier_user_id = user.id if user else None
 
     # Attach this supplier to the item
