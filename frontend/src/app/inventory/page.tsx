@@ -326,10 +326,105 @@ export default function InventoryPage() {
     return Array.from(new Set([...CATEGORIES, ...dynamic]));
   }, [items]);
 
-  const dropdownSuppliers = Array.from(new Map([
-    ...supplierAccounts.map(account => ({ key: `account-${account.id}`, supplier_user_id: account.id, existing_supplier_id: null as number | null, supplier_name: account.name, supplier_email: account.email, supplier_brand: "", currency: "USD" })),
-    ...items.flatMap(item => item.suppliers).map(supplier => ({ key: supplier.supplier_user_id ? `account-${supplier.supplier_user_id}` : `link-${supplier.id}`, supplier_user_id: supplier.supplier_user_id || null, existing_supplier_id: supplier.id, supplier_name: supplier.supplier_name, supplier_email: supplier.supplier_email || "", supplier_brand: supplier.supplier_brand || "", currency: supplier.currency }))
-  ].map(supplier => [supplier.key, supplier])).values());
+  const dropdownSuppliers = useMemo(() => {
+    type DropdownSupplier = {
+      key: string;
+      supplier_user_id: number | null;
+      existing_supplier_id: number | null;
+      supplier_ids: number[];
+      supplier_name: string;
+      supplier_email: string;
+      supplier_brand: string;
+      currency: string;
+    };
+    const entries: DropdownSupplier[] = [];
+    const findExisting = (uid: number | null | undefined, emailRaw: string | undefined, nameRaw: string | undefined) => {
+      const cleanEmail = (emailRaw || "").trim().toLowerCase();
+      const cleanName = (nameRaw || "").trim().toLowerCase();
+      return entries.find(e =>
+        (uid && e.supplier_user_id === uid) ||
+        (cleanEmail && e.supplier_email.trim().toLowerCase() === cleanEmail) ||
+        (!cleanEmail && !e.supplier_email && cleanName && e.supplier_name.trim().toLowerCase() === cleanName) ||
+        (cleanName && e.supplier_name.trim().toLowerCase() === cleanName && (!cleanEmail || !e.supplier_email))
+      );
+    };
+
+    for (const account of supplierAccounts) {
+      const name = (account.name || account.email || "").trim();
+      const email = (account.email || "").trim();
+      const match = findExisting(account.id, email, name);
+      if (match) {
+        match.supplier_user_id = match.supplier_user_id || account.id;
+        if (!match.supplier_email && email) match.supplier_email = email;
+        if (!match.supplier_name && name) match.supplier_name = name;
+      } else {
+        entries.push({
+          key: `account-${account.id}`,
+          supplier_user_id: account.id,
+          existing_supplier_id: null,
+          supplier_ids: [],
+          supplier_name: name,
+          supplier_email: email,
+          supplier_brand: "",
+          currency: "USD",
+        });
+      }
+    }
+
+    for (const item of items) {
+      for (const supplier of item.suppliers) {
+        const name = (supplier.supplier_name || "").trim();
+        const email = (supplier.supplier_email || "").trim();
+        const uid = supplier.supplier_user_id || null;
+        const match = findExisting(uid, email, name);
+        if (match) {
+          if (!match.supplier_user_id && uid) {
+            match.supplier_user_id = uid;
+            match.key = `account-${uid}`;
+          }
+          if (!match.existing_supplier_id) match.existing_supplier_id = supplier.id;
+          if (!match.supplier_ids.includes(supplier.id)) match.supplier_ids.push(supplier.id);
+          if (!match.supplier_email && email) match.supplier_email = email;
+          if (!match.supplier_brand && supplier.supplier_brand) match.supplier_brand = supplier.supplier_brand;
+          if (supplier.currency) match.currency = supplier.currency;
+        } else {
+          entries.push({
+            key: uid ? `account-${uid}` : `link-${supplier.id}`,
+            supplier_user_id: uid,
+            existing_supplier_id: supplier.id,
+            supplier_ids: [supplier.id],
+            supplier_name: name,
+            supplier_email: email,
+            supplier_brand: supplier.supplier_brand || "",
+            currency: supplier.currency || "USD",
+          });
+        }
+      }
+    }
+    return entries;
+  }, [supplierAccounts, items]);
+
+  const selectedDropdownSupplier = useMemo(() => {
+    return dropdownSuppliers.find(s =>
+      (supplierForm.supplier_user_id && s.supplier_user_id === supplierForm.supplier_user_id) ||
+      (supplierForm.existing_supplier_id && (s.existing_supplier_id === supplierForm.existing_supplier_id || s.supplier_ids.includes(supplierForm.existing_supplier_id)))
+    ) || null;
+  }, [dropdownSuppliers, supplierForm.supplier_user_id, supplierForm.existing_supplier_id]);
+
+  const matchedExistingSupplier = useMemo(() => {
+    if (!isNewSupplier) return null;
+    const typedEmail = (supplierForm.supplier_email || "").trim().toLowerCase();
+    const typedName = (supplierForm.supplier_name || "").trim().toLowerCase();
+    if (typedEmail) {
+      const byEmail = dropdownSuppliers.find(s => s.supplier_email.trim().toLowerCase() === typedEmail);
+      if (byEmail) return byEmail;
+    }
+    if (typedName) {
+      const byName = dropdownSuppliers.find(s => s.supplier_name.trim().toLowerCase() === typedName);
+      if (byName) return byName;
+    }
+    return null;
+  }, [isNewSupplier, supplierForm.supplier_email, supplierForm.supplier_name, dropdownSuppliers]);
 
   const fetchItems = async (whId: number | null = selectedWarehouseId) => {
     setLoading(true);
@@ -745,12 +840,24 @@ export default function InventoryPage() {
   };
 
   const handleAddSupplier = async () => {
-    if (!showSupplierModal || !supplierForm.supplier_name.trim()) return;
+    if (!showSupplierModal || !(supplierForm.supplier_name || "").trim()) return;
     setSaving(true);
     try {
+      const payload = { ...supplierForm };
+      if (isNewSupplier && matchedExistingSupplier) {
+        const typedEmail = (payload.supplier_email || "").trim().toLowerCase();
+        const existingEmail = (matchedExistingSupplier.supplier_email || "").trim().toLowerCase();
+        if (!typedEmail || (existingEmail && typedEmail === existingEmail)) {
+          payload.supplier_user_id = matchedExistingSupplier.supplier_user_id;
+          payload.existing_supplier_id = matchedExistingSupplier.existing_supplier_id;
+          if (!typedEmail && matchedExistingSupplier.supplier_email) {
+            payload.supplier_email = matchedExistingSupplier.supplier_email;
+          }
+        }
+      }
       const res = await fetch(`${API_BASE_URL}/inventory/${showSupplierModal.itemId}/suppliers`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(supplierForm)
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) {
@@ -762,11 +869,13 @@ export default function InventoryPage() {
       setSupplierForm({ ...emptySupplier });
       await fetchItems();
       if (data.credentials_created && data.login_email) {
-        setNewCredentials({ supplier_id: data.id, email: data.login_email, password: data.login_password, name: supplierForm.supplier_name });
-      } else if (data.supplier_user_id) {
-        showToast(data.already_linked ? "This supplier is already assigned to the item." : "Existing supplier account assigned. Login details are unchanged.");
+        setNewCredentials({ supplier_id: data.id, email: data.login_email, password: data.login_password, name: data.supplier_name || payload.supplier_name });
+      } else if (data.already_linked) {
+        showToast("This supplier is already assigned to the item.");
+      } else if (data.existing_reused || data.supplier_user_id) {
+        showToast("Existing supplier assigned. Login details are unchanged.");
       } else {
-        setNewCredentials({ supplier_id: data.id, email: "", password: "", name: supplierForm.supplier_name });
+        showToast(t("inventory.toast_supplier_added"));
       }
     } catch {
       showToast("Network error — please try again", "err");
@@ -1209,23 +1318,38 @@ export default function InventoryPage() {
 
   const categories = ["All", ...Array.from(new Set(items.map(i => i.category || "Other")))];
 
-  const groupedSuppliers = items.reduce((acc, item) => {
-    item.suppliers.forEach(sup => {
-      const key = sup.supplier_email || sup.supplier_name;
-      if (!acc[key]) {
-        acc[key] = {
-          id: sup.id,
-          name: sup.supplier_name,
-          email: sup.supplier_email,
-          brand: sup.supplier_brand,
-          items: []
-        };
-      }
-      acc[key].items.push({ ...item, supplier_details: sup });
+  const uniqueSuppliers = useMemo(() => {
+    const groups: any[] = [];
+    items.forEach(item => {
+      item.suppliers.forEach(sup => {
+        const cleanEmail = (sup.supplier_email || "").trim().toLowerCase();
+        const cleanName = (sup.supplier_name || "").trim().toLowerCase();
+        const uid = sup.supplier_user_id || null;
+        let existing = groups.find(g =>
+          (uid && g.supplier_user_id === uid) ||
+          (cleanEmail && (g.email || "").trim().toLowerCase() === cleanEmail) ||
+          (cleanName && (g.name || "").trim().toLowerCase() === cleanName && (!cleanEmail || !g.email))
+        );
+        if (!existing) {
+          existing = {
+            id: sup.id,
+            supplier_user_id: uid,
+            name: sup.supplier_name,
+            email: sup.supplier_email,
+            brand: sup.supplier_brand,
+            items: []
+          };
+          groups.push(existing);
+        } else {
+          if (!existing.supplier_user_id && uid) existing.supplier_user_id = uid;
+          if (!existing.email && sup.supplier_email) existing.email = sup.supplier_email;
+          if (!existing.brand && sup.supplier_brand) existing.brand = sup.supplier_brand;
+        }
+        existing.items.push({ ...item, supplier_details: sup });
+      });
     });
-    return acc;
-  }, {} as Record<string, any>);
-  const uniqueSuppliers = Object.values(groupedSuppliers);
+    return groups;
+  }, [items]);
 
   return (
     <div className="flex flex-col h-full bg-[#f8fafc] dark:bg-black min-h-screen">
@@ -2396,7 +2520,7 @@ export default function InventoryPage() {
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
               {uniqueSuppliers.map((supplier: any) => (
-                <div key={supplier.email || supplier.name} className="bg-white dark:bg-[#111] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col">
+                <div key={supplier.supplier_user_id ? `uid-${supplier.supplier_user_id}` : (supplier.email || supplier.name || supplier.id)} className="bg-white dark:bg-[#111] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col">
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-4">
                       <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-md">
@@ -2418,7 +2542,7 @@ export default function InventoryPage() {
                     <h4 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Items ({supplier.items.length})</h4>
                     <div className="space-y-2 max-h-[260px] overflow-y-auto pr-2">
                       {supplier.items.map((it: any) => (
-                        <div key={it.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-800">
+                        <div key={`${it.id}-${it.supplier_details.id}`} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-800">
                           <div>
                             <p className="text-sm font-bold text-slate-900 dark:text-white">{it.name}</p>
                             <p className="text-xs text-slate-500">{it.code}</p>
@@ -3016,7 +3140,7 @@ export default function InventoryPage() {
                       <div className="flex gap-2">
                         <select
                           className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
-                          value={supplierForm.supplier_user_id ? `account-${supplierForm.supplier_user_id}` : supplierForm.existing_supplier_id ? `link-${supplierForm.existing_supplier_id}` : ""}
+                          value={selectedDropdownSupplier?.key || ""}
                           onChange={e => {
                             const val = e.target.value;
                             if (val === "__NEW__") {
@@ -3042,7 +3166,16 @@ export default function InventoryPage() {
                         <input autoFocus value={supplierForm.supplier_name} onChange={e => setSupplierForm(f => ({ ...f, supplier_name: e.target.value }))} placeholder="Supplier Co."
                           className="flex-1 w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white" />
                         {dropdownSuppliers.length > 0 && (
-                          <button type="button" onClick={() => setIsNewSupplier(false)} className="px-3 py-2 text-xs font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 rounded-xl"><LocalizedText text={"Cancel"} /></button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsNewSupplier(false);
+                              setSupplierForm(f => ({ ...f, supplier_user_id: null, existing_supplier_id: null, supplier_name: "", supplier_brand: "", supplier_email: "" }));
+                            }}
+                            className="px-3 py-2 text-xs font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 rounded-xl"
+                          >
+                            <LocalizedText text={"Cancel"} />
+                          </button>
                         )}
                       </div>
                     )}
@@ -3053,10 +3186,36 @@ export default function InventoryPage() {
                       className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white" />
                   </div>
                 </div>
+                {isNewSupplier && matchedExistingSupplier && (
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800 text-xs">
+                    <span className="text-violet-800 dark:text-violet-300 font-medium">
+                      Existing supplier found: <strong>{matchedExistingSupplier.supplier_name}</strong>
+                      {matchedExistingSupplier.supplier_email ? ` (${matchedExistingSupplier.supplier_email})` : ""}. Reuse it to avoid creating a duplicate account.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsNewSupplier(false);
+                        setSupplierForm(f => ({
+                          ...f,
+                          supplier_user_id: matchedExistingSupplier.supplier_user_id,
+                          existing_supplier_id: matchedExistingSupplier.existing_supplier_id,
+                          supplier_name: matchedExistingSupplier.supplier_name,
+                          supplier_brand: matchedExistingSupplier.supplier_brand || f.supplier_brand || "",
+                          supplier_email: matchedExistingSupplier.supplier_email || "",
+                          currency: matchedExistingSupplier.currency || f.currency || "USD",
+                        }));
+                      }}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-violet-600 text-white font-bold hover:bg-violet-700"
+                    >
+                      Use Existing
+                    </button>
+                  </div>
+                )}
                 <div>
                   <label className="text-xs font-semibold text-slate-500 uppercase tracking-widest mb-1.5 block">{t("inventory.label_supplier_email")}</label>
-                  <input type="email" readOnly={!!supplierForm.supplier_user_id || !!supplierForm.existing_supplier_id} value={supplierForm.supplier_email} onChange={e => setSupplierForm(f => ({ ...f, supplier_email: e.target.value }))} placeholder="orders@supplier.com"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white" />
+                  <input type="email" readOnly={(!isNewSupplier && dropdownSuppliers.length > 0) || !!supplierForm.supplier_user_id || !!supplierForm.existing_supplier_id} value={supplierForm.supplier_email} onChange={e => setSupplierForm(f => ({ ...f, supplier_email: e.target.value }))} placeholder={(!isNewSupplier && dropdownSuppliers.length > 0) ? "Select an existing supplier above" : "orders@supplier.com"}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white read-only:opacity-75" />
                 </div>
                 <div className="grid grid-cols-3 gap-4">
                   <div>
@@ -3108,7 +3267,7 @@ export default function InventoryPage() {
                   className="flex-1 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm">
                   {t("inventory.btn_cancel")}
                 </button>
-                <button onClick={handleAddSupplier} disabled={saving || !supplierForm.supplier_name.trim()}
+                <button onClick={handleAddSupplier} disabled={saving || !(supplierForm.supplier_name || "").trim()}
                   className="flex-1 py-2.5 rounded-xl bg-violet-600 text-white font-semibold text-sm hover:bg-violet-700 disabled:opacity-50 flex items-center justify-center gap-2">
                   {saving && <Loader2 className="w-4 h-4 animate-spin" />} {t("inventory.btn_add_supplier_modal")}
                 </button>
