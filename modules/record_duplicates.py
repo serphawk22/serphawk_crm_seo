@@ -2,6 +2,7 @@
 import hashlib
 import re
 import threading
+import time
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -9,6 +10,15 @@ from sqlalchemy import inspect, select, text
 
 _locks = {}
 _locks_guard = threading.Lock()
+DUPLICATE_LOCK_WAIT_SECONDS = 60
+
+
+class DuplicateLockTimeout(HTTPException):
+    def __init__(self):
+        super().__init__(
+            status_code=503,
+            detail="Company records are being updated. Please retry shortly.",
+        )
 
 
 def name_key(value):
@@ -70,7 +80,17 @@ def lock_company(session, tenant_id):
     connection = session.connection()
     if connection.dialect.name == "postgresql":
         key = int.from_bytes(hashlib.sha256(f"crm-identities:{tenant_id}".encode()).digest()[:8], "big", signed=True)
-        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+        deadline = time.monotonic() + DUPLICATE_LOCK_WAIT_SECONDS
+        while True:
+            acquired = connection.execute(
+                text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}
+            ).scalar_one()
+            if acquired:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise DuplicateLockTimeout()
+            time.sleep(min(0.1, remaining))
     else:
         if tenant_id in held:
             return

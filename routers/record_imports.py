@@ -12,6 +12,7 @@ from sqlalchemy import func
 
 from database import ClientProfile, Lead, Tenant, User, Contact, LeadSpace, DEFAULT_SPACE_STAGES, _utcnow, get_session
 from modules import auto_calling
+from modules.record_duplicates import DuplicateLockTimeout
 from modules.tenant_scope import current_tenant_id
 
 router = APIRouter(tags=["import"])
@@ -648,6 +649,9 @@ def import_records(
 
             created += 1
             count += 1
+        except DuplicateLockTimeout:
+            session.rollback()
+            raise
         except HTTPException as error:
             skipped += 1
             errors.append(f"Row {number}: {error.detail}")
