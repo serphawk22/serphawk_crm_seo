@@ -532,7 +532,8 @@ function SidebarContent({ role }: SidebarProps) {
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const inboxEnabled = hasFeature("inbox");
   const userId = user?.id;
-  const { collapsed, setCollapsed, mobileOpen, setMobileOpen } = useSidebar();
+  const { collapsed: rawCollapsed, setCollapsed, mobileOpen, setMobileOpen } = useSidebar();
+  const collapsed = rawCollapsed && !mobileOpen;
   const { theme, toggleTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -1125,11 +1126,11 @@ function SidebarContent({ role }: SidebarProps) {
       <motion.button
         animate={{ left: collapsed ? 72 : 280 }}
         transition={{ duration: reducedMotion ? 0 : 0.2, ease: "easeInOut" }}
-        onClick={() => setCollapsed(!collapsed)}
+        onClick={() => setCollapsed(!rawCollapsed)}
         whileHover={{ scale: 1.08 }}
         whileTap={{ scale: 0.94 }}
         title={collapsed ? t("sidebar.expand_sidebar") : t("sidebar.collapse_sidebar")}
-        className="fixed top-[52px] z-[60] -translate-x-1/2 flex items-center justify-center w-6 h-6 rounded-full border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111111] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white shadow-xs transition-colors"
+        className="hidden md:flex fixed top-[52px] z-[60] -translate-x-1/2 items-center justify-center w-6 h-6 rounded-full border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111111] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white shadow-xs transition-colors"
       >
         {collapsed ? <PanelLeftOpen className="w-3 h-3" /> : <PanelLeftClose className="w-3 h-3" />}
       </motion.button>
