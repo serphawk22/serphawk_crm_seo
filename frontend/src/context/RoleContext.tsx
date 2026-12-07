@@ -26,7 +26,7 @@ interface RoleContextType {
   user: User | null;
   login: (email: string, pass: string) => Promise<{ success: boolean; message?: string; wrongCompany?: boolean }>;
   logout: () => void;
-  updateProfile: (profile: { name: string; phone?: string | null }) => void;
+  updateProfile: (profile: { name: string; phone?: string | null; email?: string; role?: Role }) => void;
   loading: boolean;
 }
 
@@ -233,7 +233,7 @@ export function RoleProvider({ children }: { children: ReactNode }) {
     router.replace('/login');
   };
 
-  const updateProfile = (profile: { name: string; phone?: string | null }) => {
+  const updateProfile = (profile: { name: string; phone?: string | null; email?: string; role?: Role }) => {
     if (!user) return;
     const updated = { ...user, ...profile };
     localStorage.setItem('crm_user', JSON.stringify(updated));

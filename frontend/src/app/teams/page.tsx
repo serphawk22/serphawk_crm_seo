@@ -10,7 +10,7 @@ import {
   Eye, EyeOff, Shield, Archive, Clock, DollarSign, Calendar,
   ArrowUpRight, Phone, Mail, Award, TrendingUp, UserCheck,
   MessageSquare, MessageCircle, Send, Check, CalendarClock,
-  ExternalLink, ChevronRight, UserMinus, BarChart2
+  ExternalLink, ChevronRight, UserMinus, BarChart2, Pencil
 } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 import ResponsiveDialog from "@/components/ResponsiveDialog";
@@ -107,8 +107,20 @@ export default function TeamsPage() {
   return <StandardTeamsPage institute={isOn('institute')} />;
 }
 
+function normalizeEditableRole(r?: string): string {
+  const s = (r || "").trim().toLowerCase();
+  if (!s || s === "sales" || s === "salesmanager" || s === "employee") return "SalesManager";
+  if (s === "admin") return "Admin";
+  if (s === "admissions") return "Admissions";
+  if (s === "instructor") return "Instructor";
+  if (s === "projectmember") return "ProjectMember";
+  if (s === "intern") return "Intern";
+  return (r || "SalesManager").trim();
+}
+
 function StandardTeamsPage({ institute }: { institute: boolean }) {
-  const { user } = useRole();
+  const { user, updateProfile } = useRole();
+  const isAdmin = (user?.role || "").toLowerCase().includes("admin");
   const { t } = useLanguage();
   const { settings } = useTenantConfig();
   const curSym = (settings?.default_currency || "INR").toUpperCase() === "USD" ? "$" : "₹";
@@ -125,8 +137,20 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
   const [loadError, setLoadError] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("SalesManager");
+
+  // Edit member modal state
+  const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editRole, setEditRole] = useState("SalesManager");
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Slide-over drawer state
   const [selectedUser, setSelectedUser] = useState<TeamMember | null>(null);
@@ -258,7 +282,13 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
       const res = await fetch(`${API_BASE_URL}/users`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), email: email.trim(), password, role }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim() || null,
+          password,
+          role,
+        }),
       });
 
       if (res.ok) {
@@ -266,6 +296,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
         fetchUsers();
         setName("");
         setEmail("");
+        setPhone("");
         setPassword("");
         setRole("SalesManager");
       } else {
@@ -283,6 +314,86 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
       setCreateError("Network error — could not reach the server.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const openEditModal = (u: TeamMember, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setEditingUser(u);
+    setEditName(u.name || "");
+    setEditEmail(u.email || "");
+    setEditPhone(u.phone || "");
+    setEditRole(normalizeEditableRole(u.role));
+    setEditPassword("");
+    setShowEditPassword(false);
+    setEditError(null);
+  };
+
+  const handleUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setIsUpdating(true);
+    setEditError(null);
+    try {
+      const payload: Record<string, any> = {
+        name: editName.trim(),
+        email: editEmail.trim(),
+        phone: editPhone.trim(),
+        role: editRole,
+      };
+      if (editPassword.trim()) {
+        payload.password = editPassword;
+      }
+      const res = await fetch(`${API_BASE_URL}/users/${editingUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const updatedUser = data.user;
+        if (data.token && typeof window !== "undefined") {
+          localStorage.setItem("crm_token", data.token);
+        }
+        if (updatedUser && user?.id === editingUser.id) {
+          updateProfile({
+            name: updatedUser.name || "",
+            email: updatedUser.email,
+            phone: updatedUser.phone ?? null,
+            role: updatedUser.role,
+          });
+        }
+        if (updatedUser && selectedUser?.id === editingUser.id) {
+          setSelectedUser(prev =>
+            prev
+              ? {
+                  ...prev,
+                  name: updatedUser.name ?? prev.name,
+                  email: updatedUser.email ?? prev.email,
+                  phone: updatedUser.phone ?? undefined,
+                  role: updatedUser.role ?? prev.role,
+                }
+              : null
+          );
+        }
+        setEditingUser(null);
+        await fetchUsers();
+      } else {
+        let msg = `Request failed (${res.status})`;
+        try {
+          const data = await res.json();
+          if (typeof data.detail === "string") msg = data.detail;
+          else if (Array.isArray(data.detail) && data.detail[0]?.msg) msg = data.detail[0].msg;
+          else if (data.message) msg = data.message;
+        } catch { /* non-JSON body */ }
+        setEditError(msg);
+      }
+    } catch (error) {
+      console.error("Error updating user:", error);
+      setEditError("Network error — could not reach the server.");
+    } finally {
+      setIsUpdating(false);
     }
   };
 
@@ -611,16 +722,16 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                   </div>
                 </div>
 
-                {/* Card Actions: Send Message & Organizer Drawer */}
+                {/* Card Actions: Send Message, Organizer Drawer & Admin Controls */}
                 <div className="mt-4 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center gap-2">
                   <button
                     type="button"
                     onClick={(e) => openMessageModal(u, e)}
-                    className="flex-1 py-1.5 px-3 rounded-xl bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-bold transition flex items-center justify-center gap-1.5 border border-blue-200/60 dark:border-blue-500/20"
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-bold transition flex items-center justify-center gap-1.5 border border-blue-200/60 dark:border-blue-500/20"
                     title="Send direct message to this member"
                   >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Send Message</span>
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Send Message</span>
                   </button>
 
                   <button
@@ -629,21 +740,33 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                       e.stopPropagation();
                       handleUserClick(u);
                     }}
-                    className="flex-1 py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-bold transition flex items-center justify-center gap-1.5 border border-slate-200 dark:border-white/10"
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-bold transition flex items-center justify-center gap-1.5 border border-slate-200 dark:border-white/10"
                     title="View assigned handlings, performance & activity reports"
                   >
-                    <BarChart2 className="w-3.5 h-3.5 text-blue-500" />
-                    <span>Reports</span>
+                    <BarChart2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    <span className="truncate">Reports</span>
                   </button>
 
-                  {user?.role === "Admin" && user.id !== u.id && (
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={(e) => openEditModal(u, e)}
+                      className="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-zinc-800 dark:hover:bg-blue-500/20 text-slate-700 hover:text-blue-600 dark:text-zinc-200 dark:hover:text-blue-400 text-xs font-bold transition flex items-center justify-center gap-1 border border-slate-200 dark:border-white/10 hover:border-blue-300 dark:hover:border-blue-500/30 shrink-0"
+                      title="Edit member details"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+
+                  {isAdmin && user?.id !== u.id && (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         void removeMember(u);
                       }}
-                      className="p-1.5 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 transition border border-transparent hover:border-rose-200 dark:hover:border-rose-800"
+                      className="p-1.5 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 transition border border-transparent hover:border-rose-200 dark:hover:border-rose-800 shrink-0"
                       title="Remove member (leads transferred fairly)"
                     >
                       <UserMinus className="w-3.5 h-3.5" />
@@ -818,6 +941,16 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={(e) => openEditModal(selectedUser, e)}
+                      className="p-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-500/20 dark:hover:text-blue-400 transition"
+                      title="Edit Member"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => openMessageModal(selectedUser, e)}
@@ -1376,6 +1509,18 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                 />
               </div>
               <div>
+                <label htmlFor="member-phone" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">Phone Number (Optional)</label>
+                <input
+                  id="member-phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  className="team-field mt-1"
+                />
+              </div>
+              <div>
                 <label htmlFor="member-password" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">{t("teams.field_password")}</label>
                 <div className="relative mt-1">
                   <input
@@ -1451,6 +1596,140 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
               >
                 {isSubmitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                 <span>{isSubmitting ? "Creating account..." : t("teams.add_member_btn")}</span>
+              </button>
+            </div>
+          </form>
+        </ResponsiveDialog>
+      )}
+
+      {/* Edit Member Modal */}
+      {editingUser && (
+        <ResponsiveDialog
+          title="Edit Team Member"
+          description={`Update profile details, role, or reset password for ${editingUser.name || editingUser.email}.`}
+          onClose={() => { if (!isUpdating) setEditingUser(null); }}
+        >
+          <form onSubmit={handleUpdate} className="flex flex-col">
+            <fieldset disabled={isUpdating} className="team-member-fields grid min-w-0 gap-3 p-4 disabled:opacity-60 text-xs">
+              <div>
+                <label htmlFor="edit-member-name" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">{t("teams.field_name")}</label>
+                <input
+                  autoFocus
+                  id="edit-member-name"
+                  autoComplete="name"
+                  required
+                  value={editName}
+                  onChange={e => setEditName(e.target.value)}
+                  placeholder={t("teams.name_ph")}
+                  className="team-field mt-1"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-member-email" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">{t("teams.field_email")}</label>
+                <input
+                  id="edit-member-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={editEmail}
+                  onChange={e => setEditEmail(e.target.value)}
+                  placeholder={t("teams.email_ph")}
+                  className="team-field mt-1"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-member-phone" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">Phone Number</label>
+                <input
+                  id="edit-member-phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={editPhone}
+                  onChange={e => setEditPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  className="team-field mt-1"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-member-role" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">{t("teams.field_role")}</label>
+                <select
+                  id="edit-member-role"
+                  value={editRole}
+                  onChange={e => setEditRole(e.target.value)}
+                  className="team-field mt-1"
+                >
+                  <optgroup label="Management & Sales">
+                    <option value="Admin"><LocalizedText text={"Admin"} /></option>
+                    <option value="SalesManager">Salesperson</option>
+                    <option value="Admissions">{t("topbar.role_admissions")}</option>
+                  </optgroup>
+                  <optgroup label="Faculty & Tech">
+                    <option value="Instructor">Instructor / Faculty</option>
+                    <option value="ProjectMember">{t("teams.opt_project_member")}</option>
+                    <option value="Intern">{t("teams.opt_intern")}</option>
+                  </optgroup>
+                  {!["Admin", "SalesManager", "Admissions", "Instructor", "ProjectMember", "Intern"].includes(editRole) && (
+                    <option value={editRole}>{formatRole(editRole)}</option>
+                  )}
+                </select>
+                <p className="mt-1 text-[11px] leading-snug text-slate-400 dark:text-zinc-500">
+                  {editRole === "Admin"
+                    ? "Administrators manage settings and team accounts."
+                    : editRole === "SalesManager"
+                    ? "Salespeople oversee leads, contacts, and sales activity."
+                    : editRole === "Admissions"
+                    ? "Admissions team members manage assigned students, enrollments and payments."
+                    : editRole === "Instructor"
+                    ? "Instructors manage classes, batches and student progress."
+                    : "Team members work on assigned projects and tasks."}
+                </p>
+              </div>
+              <div>
+                <label htmlFor="edit-member-password" className="team-field-label font-medium text-slate-700 dark:text-zinc-300">
+                  New Password <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="edit-member-password"
+                    type={showEditPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={editPassword}
+                    onChange={e => setEditPassword(e.target.value)}
+                    placeholder="Leave blank to keep current password"
+                    className="team-field pr-10"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showEditPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showEditPassword}
+                    onClick={() => setShowEditPassword(!showEditPassword)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300"
+                  >
+                    {showEditPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              {editError && (
+                <div role="alert" className="col-span-full rounded-xl border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">
+                  {editError}
+                </div>
+              )}
+            </fieldset>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-slate-50 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={() => setEditingUser(null)}
+                className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300 disabled:opacity-50 dark:border-zinc-700"
+              >
+                {t("teams.cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={isUpdating}
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {isUpdating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                <span>{isUpdating ? "Saving..." : "Save Changes"}</span>
               </button>
             </div>
           </form>
