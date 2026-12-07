@@ -11,6 +11,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, SQLModel, select
 
+import addons  # noqa: F401  (register add-on tables for standalone runs)
 import database
 from database import Tenant, Lead
 from modules import rls
@@ -73,6 +74,30 @@ class RlsPostgres(unittest.TestCase):
 
     def test_no_tenant_context_means_bypass(self):
         self.assertEqual(self.count(None), 3)
+
+    def test_recruitment_tables_and_resume_index_are_tenant_protected(self):
+        names = {name for name in SQLModel.metadata.tables if name.startswith("recruitment_")}
+        self.assertTrue(names)
+        self.assertTrue(names.issubset(self.protected))
+        with self.owner.connect() as conn:
+            exists = conn.execute(text("SELECT to_regclass('ix_rec_resume_text_fts')")).scalar()
+            self.assertEqual(exists, "ix_rec_resume_text_fts")
+        from addons.recruitment.models import Candidate, CandidateDocument, utcnow
+        _tenant.set(2)
+        with Session(self.app) as session:
+            candidate = Candidate(tenant_id=2, name="Fixture", recruiter_id=1, source="Other", first_source_date=utcnow().date())
+            session.add(candidate)
+            session.flush()
+            session.add(CandidateDocument(tenant_id=2, candidate_id=candidate.id, kind="Resume",
+                                          filename="fixture.pdf", media_type="application/pdf", size=12,
+                                          object_key="test", resume_text="Private ledger reconciliation"))
+            session.commit()
+        matching = text("SELECT count(*) FROM recruitment_documents WHERE "
+                        "to_tsvector('simple', resume_text) @@ plainto_tsquery('simple', 'ledger reconciliation')")
+        for tenant, expected in ((2, 1), (3, 0)):
+            _tenant.set(tenant)
+            with Session(self.app) as session:
+                self.assertEqual(session.execute(matching).scalar(), expected)
 
     def test_bare_connection_fails_closed(self):
         with self.app.connect() as c:

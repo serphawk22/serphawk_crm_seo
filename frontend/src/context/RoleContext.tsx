@@ -75,7 +75,8 @@ if (typeof window !== 'undefined' && !(window as any)._fetchPatched) {
         config.headers = Object.fromEntries(headers);
       } catch (e) {}
     }
-    if (!navigator.onLine && config && config.method && config.method !== 'GET') {
+    const recruitmentRequest = typeof resource === "string" && resource.startsWith(API_BASE_URL + "/recruitment/");
+    if (!navigator.onLine && !recruitmentRequest && config && config.method && config.method !== 'GET') {
       try {
         const { openDB } = await import('idb');
         const db = await openDB("crm-sync-queue", 1);

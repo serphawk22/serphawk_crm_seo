@@ -22,6 +22,7 @@ const PAGE_MODULES: ReadonlyArray<readonly [string, string]> = [
   ["/command-center", "command_center"], ["/dashboard-b2c", "dashboard_b2c"], ["/revenue", "finance_suite"], ["/business-costs", "finance_suite"],
   ["/lead-sources", "lead_sources"], ["/lead-source-analytics", "lead_source_analytics"], ["/ownership", "ownership"],
   ["/dropped-clients", "dropped_clients"],
+  ["/recruitment", "recruitment"],
   // institute
   ["/admissions", "institute"], ["/students", "institute"], ["/courses", "institute"], ["/batches", "institute"], ["/instructors", "institute"],
   ["/enrollments", "institute"], ["/schedule", "institute"], ["/institute-analytics", "institute"],
@@ -48,7 +49,7 @@ const LABELS: Record<string, string> = {
   billing: "Quotes & billing", invoices: "Invoices", cases: "Cases", support_sh: "Support @SH", proposals: "Proposals", marketplace: "Marketplace", support: "Solutions",
   import_data: "Import data", api_intelligence: "API Intelligence", command_center: "Dashboard B2B", dashboard_b2c: "Dashboard B2C", dashboard: "Command Center", finance_suite: "Revenue & business costs",
   lead_sources: "Lead sources", ownership: "Ownership history", dropped_clients: "Dropped clients", institute: "Institute",
-  facilitator: "AI Meeting Facilitator",
+  facilitator: "AI Meeting Facilitator", recruitment: "Recruitment",
 };
 
 export function moduleLabel(key: string): string {

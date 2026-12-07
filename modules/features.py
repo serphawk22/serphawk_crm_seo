@@ -105,6 +105,8 @@ _FEATURES: List[Feature] = [
     _f("import_data", "Import data", "System", locked=True, path_prefixes=("/import", "/api/import")),
     _f("api_intelligence", "API Intelligence", "System", path_prefixes=("/api-intelligence",)),
     _f("demo_accounts", "Demo account data", "System"),
+    _f("recruitment", "Recruitment", "People", "Requisitions, candidates, interviews, offers and recruitment reports.",
+       default_on=False, path_prefixes=("/recruitment",)),
     # Add-ons ported from client deployments (business_suite): off unless a preset or an admin enables them
     _f("lead_sources", "Lead sources", "Business suite", "Source catalog, acquisition overview and conversion tracking.",
        default_on=False, path_prefixes=("/lead-sources",)),

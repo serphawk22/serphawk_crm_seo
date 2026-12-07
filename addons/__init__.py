@@ -23,6 +23,13 @@ from addons.lead_capture.routes import routers as _lead_capture_routers
 ROUTERS.extend(_lead_capture_routers)
 
 
+from addons.recruitment import files as _recruitment_files, imports as _recruitment_imports
+from addons.recruitment import reporting as _recruitment_reporting, workflow as _recruitment_workflow
+from addons.recruitment.routes import router as _recruitment_router
+
+ROUTERS.append(_recruitment_router)
+
+
 def register(app) -> None:
     for router in ROUTERS:
         app.include_router(router)
