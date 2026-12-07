@@ -2247,7 +2247,16 @@ class CreateUserRequest(BaseModel):
     email: str
     password: str
     name: Optional[str] = None
+    phone: Optional[str] = None
     role: str = "Client"
+
+
+class UpdateUserRequest(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = None
+    password: Optional[str] = None
 
 
 class ClientCreateRequest(BaseModel):
@@ -4098,6 +4107,7 @@ def create_user(body: CreateUserRequest, session: Session = Depends(get_session)
         email=body.email,
         password=_hash_password(body.password),
         name=body.name,
+        phone=body.phone.strip() if body.phone and body.phone.strip() else None,
         role=new_role,
         # Assign to same tenant as the caller so team members are visible in demo accounts
         tenant_id=None if new_role == "SuperAdmin" else caller_tenant_id,
@@ -4930,6 +4940,94 @@ def _calculate_user_stats(user_id: int, session: Session):
         "user_followups": [],
         "active_tasks": []
     }
+
+
+@app.put("/users/{user_id}")
+@app.patch("/users/{user_id}")
+def update_user(user_id: int, body: UpdateUserRequest, session: Session = Depends(get_session)):
+    actor = _require_roles(session, ["Admin"])
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    actor_role = _normalize_role(actor.role)
+    target_role = _normalize_role(user.role)
+    if target_role == "SuperAdmin" and actor_role != "SuperAdmin":
+        raise HTTPException(status_code=403, detail="Only a SuperAdmin can edit a SuperAdmin")
+
+    if body.name is not None:
+        user.name = body.name.strip()
+
+    if body.email is not None:
+        clean_email = body.email.strip()
+        if not clean_email or not _EMAIL_RE.match(clean_email):
+            raise HTTPException(status_code=400, detail="Enter a valid email address")
+        if clean_email.lower() != (user.email or "").lower():
+            existing = session.exec(
+                select(User).where(
+                    func.lower(User.email) == clean_email.lower(),
+                    User.id != user.id
+                ).execution_options(skip_tenant=True)
+            ).first()
+            if existing:
+                raise HTTPException(status_code=400, detail="Email already exists")
+        user.email = clean_email
+
+    if body.phone is not None:
+        old_phone = getattr(user, "phone", None)
+        user.phone = body.phone.strip() or None
+        if (old_phone or "") != (user.phone or ""):
+            prof = _get_agent_profile(session, user)
+            if prof is not None and not (prof.agent_phone or "").strip():
+                sig_name = (prof.agent_name or "").strip() or (user.name or "")
+                sig_email = (prof.agent_email or "").strip() or (user.email or "")
+                if (prof.signature or "").strip() == _generate_signature(sig_name, sig_email, old_phone or "").strip():
+                    prof.signature = _generate_signature(sig_name, sig_email, user.phone or "")
+
+    if body.role is not None:
+        new_role = _normalize_role(body.role)
+        if new_role == "Employee":
+            new_role = "SalesManager"
+        known_roles = {
+            "SuperAdmin", "Admin", "SalesManager", "Employee", "Intern", "Client", "Supplier", "Demo",
+            "ProjectMember", "Developer", "Student", "Instructor", "Sales", "Admissions"
+        }
+        if new_role not in known_roles:
+            raise HTTPException(status_code=422, detail=f"Unknown role '{body.role}'")
+        editable_roles = known_roles if actor_role == "SuperAdmin" else (known_roles - {"SuperAdmin"})
+        if new_role not in editable_roles:
+            raise HTTPException(status_code=403, detail=f"Your role cannot assign {new_role}")
+        if target_role == "Admin" and new_role != "Admin":
+            admins = session.exec(
+                select(User).where(User.tenant_id == user.tenant_id, User.is_active == True)
+            ).all()
+            if sum(_normalize_role(u.role) == "Admin" for u in admins) <= 1:
+                raise HTTPException(status_code=409, detail="Keep at least one active Admin")
+        user.role = new_role
+        if new_role == "Client":
+            existing_cp = session.exec(
+                select(ClientProfile).where(ClientProfile.userId == user.id)
+            ).first()
+            if not existing_cp:
+                session.add(ClientProfile(userId=user.id, tenant_id=user.tenant_id))
+
+    password_changed = False
+    if body.password is not None and body.password.strip() != "":
+        if len(body.password) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+        user.password = _hash_password(body.password)
+        user.hashed_password = ""
+        password_changed = True
+
+    user.updatedAt = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    resp = {"user": _user_dict(user)}
+    if password_changed and user.id == actor.id:
+        resp["token"] = auth_tokens.issue_token(user.id, user.password)
+    return resp
 
 
 @app.delete("/users/{user_id}")

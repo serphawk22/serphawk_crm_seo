@@ -120,7 +120,47 @@ class UsersAreTenantScoped(TenantIsolationBase):
         h = {"X-User-ID": str(self.root), "X-Tenant-ID": "2"}
         self.assertEqual(self.client.get("/users", headers=h).status_code, 403)
         self.assertEqual(self.client.delete(f"/users/{self.emp}", headers=h).status_code, 403)
+        self.assertEqual(self.client.patch(f"/users/{self.emp}", json={"name": "Nope"}, headers=h).status_code, 403)
         self.assertEqual(self.client.get("/users/me", headers=h).status_code, 200)
+
+    def test_admin_can_edit_sales_and_admin_accounts_within_tenant(self):
+        h_admin2 = {"X-User-ID": str(self.users[2])}
+        h_emp = {"X-User-ID": str(self.emp)}
+
+        # Non-admin cannot edit users
+        self.assertEqual(self.client.patch(f"/users/{self.emp}", json={"name": "Hack"}, headers=h_emp).status_code, 403)
+        # Cannot edit another tenant's user
+        self.assertEqual(self.client.patch(f"/users/{self.users[3]}", json={"name": "Cross"}, headers=h_admin2).status_code, 404)
+
+        # Admin edits salesperson details and resets password
+        r = self.client.patch(
+            f"/users/{self.emp}",
+            json={"name": "Anju Updated", "email": "anju.updated@t2.test", "phone": "+91 9876543210", "role": "SalesManager", "password": "newpass123"},
+            headers=h_admin2,
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["user"]["name"], "Anju Updated")
+        self.assertEqual(r.json()["user"]["email"], "anju.updated@t2.test")
+        self.assertEqual(r.json()["user"]["phone"], "+91 9876543210")
+        self.assertEqual(r.json()["user"]["role"], "SalesManager")
+        self.assertEqual(self.client.post("/login", json={"email": "anju.updated@t2.test", "password": "newpass123"}).status_code, 200)
+
+        # Admin edits their own administrator details; cannot demote last active Admin
+        self.assertEqual(self.client.patch(f"/users/{self.users[2]}", json={"role": "SalesManager"}, headers=h_admin2).status_code, 409)
+        r_self = self.client.patch(
+            f"/users/{self.users[2]}",
+            json={"name": "SCM HB Admin Edited", "phone": "+91 9999988888", "password": "admin-new-pw"},
+            headers=h_admin2,
+        )
+        self.assertEqual(r_self.status_code, 200, r_self.text)
+        self.assertEqual(r_self.json()["user"]["name"], "SCM HB Admin Edited")
+        self.assertIn("token", r_self.json())
+
+        # Duplicate email rejected
+        self.assertEqual(
+            self.client.patch(f"/users/{self.emp}", json={"email": "admin3@t3.test"}, headers=h_admin2).status_code,
+            400,
+        )
 
 
 class OperatorAccount(TenantIsolationBase):
