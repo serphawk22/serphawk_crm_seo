@@ -36,6 +36,10 @@ google-api-python-client>=2.90.0
 # Duplicates removed
 pandas>=2.0.0
 openpyxl>=3.1.0
+# Recruitment resume extraction and local OCR rendering
+pypdfium2>=4.30,<6
+defusedxml>=0.7,<1
+tzdata>=2024.1
 
 # HTML sanitization (inbound email reply rendering)
 bleach>=6.1.0

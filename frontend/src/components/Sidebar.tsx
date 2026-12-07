@@ -76,6 +76,7 @@ const ITEM_FEATURE: Record<string, string> = {
 // Add-on modules (off unless the tenant has them): shown only once the tenant config says they are on.
 const ITEM_ADDON: Record<string, string> = {
   "item-website-leads": "public_lead_pages",
+  "item-recruitment": "recruitment",
   "item-support-sh": "support_sh",
   "item-command-center": "command_center", "item-revenue": "finance_suite", "item-business-costs": "finance_suite",
   "item-lead-sources": "lead_sources", "item-lead-source-analytics": "lead_source_analytics", "item-ownership": "ownership",
@@ -195,6 +196,7 @@ const defaultSidebarSections: SidebarSection[] = [
     items: [
       { id: "item-revenue", name: "Revenue Dashboard", icon: "TrendingUp", href: "/revenue", roles: ["Admin"] },
       { id: "item-business-costs", name: "Business Costs", icon: "IndianRupee", href: "/business-costs", roles: ["Admin"] },
+      { id: "item-recruitment", name: "Recruitment", icon: "Briefcase", href: "/recruitment", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Intern", "ProjectMember", "Developer"] },
       { id: "item-website-leads", name: "Website leads", icon: "Globe", href: "/website-leads", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions"] },
       { id: "item-lead-sources", name: "Lead Sources", icon: "Zap", href: "/lead-sources", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions", "Demo"] },
       { id: "item-lead-source-analytics", name: "Lead Source Analytics", icon: "BarChart2", href: "/lead-source-analytics", roles: ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"] },
@@ -538,7 +540,20 @@ function SidebarContent({ role }: SidebarProps) {
   const [searchQuery, setSearchQuery] = useState("");
 
   const [sections, setSections] = useState<SidebarSection[]>(defaultSidebarSections);
-  const navigationSections = pinDashboardNavigation(sections);
+  const [recruitmentUserId, setRecruitmentUserId] = useState<number | undefined>();
+  const recruitmentEnabled = isOn("recruitment");
+  useEffect(() => {
+    if (!recruitmentEnabled || !userId || role === "SuperAdmin") return;
+    const controller = new AbortController();
+    fetch(`${API_BASE_URL}/recruitment/me`, { signal: controller.signal })
+      .then(response => { if (response.ok) setRecruitmentUserId(userId); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [recruitmentEnabled, userId, role]);
+  const navigationSections = pinDashboardNavigation(sections).map(section => ({
+    ...section,
+    items: section.items.filter(item => item.id !== "item-recruitment" || (recruitmentEnabled && !!userId && recruitmentUserId === userId)),
+  }));
   const [favourites, setFavourites] = useState<string[]>(() => {
     // Restore cached favourites synchronously at first render instead of via
     // a mount effect (which would otherwise setState during an effect).
