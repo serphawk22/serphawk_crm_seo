@@ -33,6 +33,7 @@ class TenantIsolationBase(unittest.TestCase):
                 s.refresh(cp)
                 self.leads[tid] = lead.id
                 self.clients[tid] = cp.id
+                S.reset_context()
 
     def as_tenant(self, tid):
         return {"X-User-ID": str(self.users[tid])}

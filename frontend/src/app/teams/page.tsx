@@ -258,7 +258,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
   const fetchUsers = async () => {
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE_URL}/users`);
+      const res = await fetch(`${API_BASE_URL}/users?include_stats=true`);
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
       setUsers(data.users || []);
