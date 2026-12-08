@@ -73,10 +73,38 @@ interface UserOption {
   role: string;
 }
 
+interface SalesDailyReport {
+  id: number;
+  user_id: number;
+  user_name: string;
+  user_email?: string;
+  user_role?: string;
+  work_date: string;
+  summary: string;
+  metrics: Record<string, number>;
+  details: {
+    calls?: { id: number; phone?: string | null; duration?: number | null; summary?: string | null }[];
+    meetings?: { id: number; title?: string | null; status?: string | null; outcome?: string | null }[];
+    leads?: { id: number; name?: string | null; status?: string | null; source?: string | null }[];
+    conversions?: { id: number; name?: string | null }[];
+    followups?: { id: number; type?: string | null; status?: string | null }[];
+  };
+  created_at: string;
+  updated_at: string;
+}
+
 const todayStr = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const METRICS = ["outreaches_count", "positives_count", "negatives_count", "followups_scheduled", "meetings_scheduled"] as const;
 const METRIC_LABELS = ["Outreaches", "Positive responses", "Negative responses", "Follow-ups scheduled", "Meetings scheduled"];
 const emptyMetrics = () => ({ outreaches_count: "0", positives_count: "0", negatives_count: "0", followups_scheduled: "0", meetings_scheduled: "0" });
+const DAILY_REPORT_METRICS = [
+  ["calls_count", "Calls logged"],
+  ["meetings_count", "Meetings in CRM"],
+  ["new_leads_count", "New leads"],
+  ["converted_leads_count", "Conversions"],
+  ["followups_count", "Follow-ups recorded"],
+  ["payments_count", "Payments recorded"],
+] as const;
 
 const CATEGORIES = [
   { id: "Lead Follow-up", label: "Lead Calling & Follow-up", icon: PhoneCall, color: "text-blue-500 bg-blue-50 dark:bg-blue-500/10" },
@@ -102,9 +130,15 @@ export default function TaskSheetPage() {
   const [teamSummary, setTeamSummary] = useState("");
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [dailyReports, setDailyReports] = useState<SalesDailyReport[]>([]);
+  const [reportsDate, setReportsDate] = useState(todayStr());
+  const [reportsUserId, setReportsUserId] = useState("all");
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportSending, setReportSending] = useState(false);
+  const [dailyReportSentFor, setDailyReportSentFor] = useState<string | null>(null);
 
   // Active view tab for Admin: "oversight" (view all) or "entry" (log a task)
-  const [activeTab, setActiveTab] = useState<"oversight" | "entry">(isAdmin ? "oversight" : "entry");
+  const [activeTab, setActiveTab] = useState<"oversight" | "entry" | "reports">(isAdmin ? "oversight" : "entry");
 
   // Filters for Admin view
   const [filterUser, setFilterUser] = useState<string>("all");
@@ -316,6 +350,33 @@ export default function TaskSheetPage() {
     }
   };
 
+  const handleGenerateAndSendReport = async () => {
+    const workDate = taskSheetDate || todayStr();
+    setReportSending(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/task-sheet/reports`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ work_date: workDate }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not generate the daily report.");
+      setDailyReportSentFor(workDate);
+      const notified = Number(data.admin_notifications_sent || 0);
+      setMessage({
+        type: notified > 0 ? "success" : "error",
+        text: notified > 0
+          ? `CRM-verified report for ${workDate} sent to ${notified} administrator${notified === 1 ? "" : "s"}.`
+          : `Report for ${workDate} was saved, but no administrator account was available to notify.`,
+      });
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : "Could not send the daily report.", type: "error" });
+    } finally {
+      setReportSending(false);
+    }
+  };
+
   // Load Users for filters & assignment
   useEffect(() => {
     if (!isAdmin) return;
@@ -388,6 +449,41 @@ export default function TaskSheetPage() {
   useEffect(() => {
     loadEntries();
   }, [loadEntries]);
+
+  const loadDailyReports = useCallback(async () => {
+    if (!isAdmin || activeTab !== "reports") return;
+    setReportsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (reportsDate) params.set("work_date", reportsDate);
+      if (reportsUserId !== "all") params.set("user_id", reportsUserId);
+      const res = await fetch(`${API_BASE_URL}/task-sheet/reports?${params.toString()}`, {
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not load daily sales reports.");
+      setDailyReports(data.reports || []);
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : "Could not load daily reports.", type: "error" });
+    } finally {
+      setReportsLoading(false);
+    }
+  }, [activeTab, getAuthHeaders, isAdmin, reportsDate, reportsUserId]);
+
+  useEffect(() => {
+    if (activeTab === "reports") loadDailyReports();
+  }, [activeTab, loadDailyReports]);
+
+  useEffect(() => {
+    if (!isAdmin || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") !== "daily-reports") return;
+    setActiveTab("reports");
+    const dateParam = params.get("work_date");
+    const userParam = params.get("user_id");
+    if (dateParam) setReportsDate(dateParam);
+    if (userParam) setReportsUserId(userParam);
+  }, [isAdmin]);
 
   // Calculate filtered entries for search / overdue filter
   const displayedEntries = useMemo(() => {
@@ -677,6 +773,18 @@ export default function TaskSheetPage() {
             >
               <UserCheck size={14} /> {isAdmin ? "Team Submissions & Oversight" : "Submission History"}
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("reports")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeTab === "reports"
+                    ? "bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-sm"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
+                  }`}
+              >
+                <Calendar size={14} /> Day-wise Reports
+              </button>
+            )}
           </div>
 
           {isAdmin && activeTab === "oversight" && (
@@ -1009,6 +1117,107 @@ export default function TaskSheetPage() {
         </div>
       )}
 
+      {isAdmin && activeTab === "reports" && (
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-base font-black text-slate-900 dark:text-white">Day-wise sales reports</h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                CRM-recorded calls, meetings, leads, conversions, follow-ups and payments submitted by salespeople.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-bold text-slate-500" htmlFor="sales-report-date">Report date</label>
+              <input
+                id="sales-report-date"
+                type="date"
+                value={reportsDate}
+                onChange={(event) => setReportsDate(event.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+              />
+              <select
+                aria-label="Filter reports by salesperson"
+                value={reportsUserId}
+                onChange={(event) => setReportsUserId(event.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+              >
+                <option value="all">All salespeople</option>
+                {usersList.map((member) => (
+                  <option key={member.id} value={String(member.id)}>{member.name} ({member.role})</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={loadDailyReports}
+                disabled={reportsLoading}
+                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-zinc-700"
+              >
+                {reportsLoading ? "Loading…" : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          {reportsLoading ? (
+            <p role="status" className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-zinc-800 dark:bg-zinc-900">
+              Loading reports…
+            </p>
+          ) : dailyReports.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-zinc-700 dark:bg-zinc-900">
+              <p className="font-bold text-slate-700 dark:text-zinc-200">No sales reports for this date</p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">Choose another date or salesperson to review previous submissions.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {dailyReports.map((report) => {
+                const recordGroups = [
+                  { label: "Calls", items: (report.details.calls || []).map((call) => `${call.phone || `Call #${call.id}`}${call.summary ? ` — ${call.summary}` : ""}`) },
+                  { label: "Meetings", items: (report.details.meetings || []).map((meeting) => `${meeting.title || `Meeting #${meeting.id}`} — ${meeting.status || "Status not recorded"}${meeting.outcome ? ` — ${meeting.outcome}` : ""}`) },
+                  { label: "New leads", items: (report.details.leads || []).map((lead) => `${lead.name || `Lead #${lead.id}`} — ${lead.status || "Status not recorded"}`) },
+                  { label: "Conversions", items: (report.details.conversions || []).map((lead) => lead.name || `Lead #${lead.id}`) },
+                  { label: "Follow-ups", items: (report.details.followups || []).map((followup) => `${followup.type || "Follow-up"} — ${followup.status || "Status not recorded"}`) },
+                ];
+                const hasDetails = recordGroups.some((group) => group.items.length > 0);
+                return (
+                  <article key={report.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <h3 className="font-black text-slate-900 dark:text-white">{report.user_name}</h3>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400">{report.user_email} · {report.user_role || "Salesperson"} · {report.work_date}</p>
+                      </div>
+                      <p className="text-[11px] text-slate-400">Submitted {new Date(report.updated_at).toLocaleString()}</p>
+                    </div>
+                    <p className="mt-3 text-sm text-slate-600 dark:text-zinc-300">{report.summary}</p>
+                    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                      {DAILY_REPORT_METRICS.map(([key, label]) => (
+                        <div key={key} className="rounded-xl bg-slate-50 p-3 dark:bg-zinc-800">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
+                          <p className="mt-1 text-xl font-black text-slate-900 dark:text-white">{report.metrics[key] ?? 0}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {hasDetails && (
+                      <details className="mt-4 border-t border-slate-100 pt-3 dark:border-zinc-800">
+                        <summary className="cursor-pointer text-xs font-bold text-indigo-600 dark:text-indigo-400">View CRM records</summary>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          {recordGroups.filter((group) => group.items.length > 0).map((group) => (
+                            <div key={group.label}>
+                              <h4 className="text-xs font-bold text-slate-700 dark:text-zinc-200">{group.label} ({group.items.length})</h4>
+                              <ul className="mt-1 list-inside list-disc space-y-1 text-xs text-slate-500 dark:text-zinc-400">
+                                {group.items.map((item, index) => <li key={`${group.label}-${index}`}>{item}</li>)}
+                              </ul>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* ───────────────────────────────────────────────────────────────────────── */}
       {/* TAB 2: AI-POWERED DAILY TASK SHEET (SALES & STAFF INSTANCE)               */}
       {/* ───────────────────────────────────────────────────────────────────────── */}
@@ -1302,15 +1511,31 @@ export default function TaskSheetPage() {
 
             {/* Big Action Button */}
             <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleAiSubmitTasksheet}
-                disabled={saving || !formSummary.trim()}
-                className="w-full py-4 bg-gradient-to-r from-indigo-600 via-indigo-700 to-violet-600 hover:opacity-95 text-white rounded-2xl font-black text-sm sm:text-base shadow-lg hover:shadow-indigo-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
-                {saving ? "Submitting..." : submittedToday ? "Re-Submit Updated Tasksheet to Admin" : "Submit Tasksheet to Admin"}
-              </button>
+              {!isAdmin ? (
+                <button
+                  type="button"
+                  onClick={handleGenerateAndSendReport}
+                  disabled={reportSending || aiGenerating}
+                  className="w-full py-4 bg-gradient-to-r from-indigo-600 via-indigo-700 to-violet-600 hover:opacity-95 text-white rounded-2xl font-black text-sm sm:text-base shadow-lg hover:shadow-indigo-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {reportSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                  {reportSending
+                    ? "Generating & sending…"
+                    : dailyReportSentFor === taskSheetDate
+                      ? "Regenerate & Re-send Daily Report"
+                      : "Generate & Send Daily Report to Admin"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleAiSubmitTasksheet}
+                  disabled={saving || !formSummary.trim()}
+                  className="w-full py-4 bg-gradient-to-r from-indigo-600 via-indigo-700 to-violet-600 hover:opacity-95 text-white rounded-2xl font-black text-sm sm:text-base shadow-lg hover:shadow-indigo-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                  {saving ? "Submitting..." : submittedToday ? "Re-Submit Updated Tasksheet to Admin" : "Submit Tasksheet to Admin"}
+                </button>
+              )}
             </div>
           </div>
 

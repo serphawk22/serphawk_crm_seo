@@ -2785,6 +2785,20 @@ class TaskSheetEntry(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_utcnow)
 
 
+class SalesDailyReport(SQLModel, table=True):
+    """CRM-sourced daily sales activity report submitted for manager review."""
+    __tablename__ = "sales_daily_reports"
+    tenant_id: Optional[int] = Field(default=None, foreign_key="tenants.id", index=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    work_date: str = Field(index=True, max_length=10)
+    summary: str = Field(sa_column=Column(Text))
+    metrics: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    details: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 # ──────────────────────────────────────────────────────
 # AI VOICE AGENT: TTS pitches, outbound AI calls, follow-ups, knowledge base
 # ──────────────────────────────────────────────────────

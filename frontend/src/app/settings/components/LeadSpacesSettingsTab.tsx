@@ -31,6 +31,17 @@ export interface LeadSpace {
   updated_at?: string | null;
 }
 
+interface StageRecommendation {
+  spaceId: number;
+  industry: string;
+  summary: string;
+  calendar_guidance: string;
+  stages: (LeadStage & { calendar_reason?: string })[];
+  sources: { title: string; url: string }[];
+  web_search_used: boolean;
+  web_search_configured: boolean;
+}
+
 const PRESET_COLORS = [
   { name: "Blue", hex: "#3B82F6" },
   { name: "Sky", hex: "#0EA5E9" },
@@ -96,6 +107,11 @@ export default function LeadSpacesSettingsTab() {
   const [expandedSpaceId, setExpandedSpaceId] = useState<number | null>(null);
   const [activeStages, setActiveStages] = useState<Record<number, LeadStage[]>>({});
   const [savingStages, setSavingStages] = useState<Record<number, boolean>>({});
+  const [analysisWebsite, setAnalysisWebsite] = useState("");
+  const [analysisBusiness, setAnalysisBusiness] = useState("");
+  const [stageRecommendation, setStageRecommendation] = useState<StageRecommendation | null>(null);
+  const [analyzingStages, setAnalyzingStages] = useState(false);
+  const [analysisError, setAnalysisError] = useState("");
 
   const fetchSpaces = async () => {
     setLoading(true);
@@ -313,6 +329,49 @@ export default function LeadSpacesSettingsTab() {
     }
   };
 
+  const handleRecommendStages = async (space: LeadSpace) => {
+    setAnalyzingStages(true);
+    setAnalysisError("");
+    setStageRecommendation(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/lead-spaces/recommend-stages`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          business_name: space.name,
+          industry: analysisBusiness.trim(),
+          business_description: space.description || "",
+          website: analysisWebsite.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not analyze the business");
+      setStageRecommendation({ ...data, spaceId: space.id });
+    } catch (err: unknown) {
+      setAnalysisError(err instanceof Error ? err.message : "Could not generate pipeline recommendations");
+    } finally {
+      setAnalyzingStages(false);
+    }
+  };
+
+  const handleApplyRecommendation = (spaceId: number) => {
+    if (!stageRecommendation || stageRecommendation.spaceId !== spaceId) return;
+    setActiveStages((prev) => ({
+      ...prev,
+      [spaceId]: stageRecommendation.stages.map((stage, index) => ({
+        id: stage.id,
+        name: stage.name,
+        color: stage.color,
+        order: index,
+        is_won: !!stage.is_won,
+        is_lost: !!stage.is_lost,
+        calendar_action: stage.calendar_action || "none",
+      })),
+    }));
+    setSuccessMsg("AI stages applied. Review them and save to update this pipeline.");
+    setTimeout(() => setSuccessMsg(""), 4000);
+  };
+
   return (
     <div className="space-y-4 animate-in fade-in duration-300">
       {/* Header Banner */}
@@ -518,6 +577,105 @@ export default function LeadSpacesSettingsTab() {
                           <span>{isSaving ? "Saving…" : "Save Stages"}</span>
                         </button>
                       </div>
+                    </div>
+
+                    <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-800/50 bg-indigo-50/50 dark:bg-indigo-950/20 p-3 space-y-2.5">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-300">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Research industry stages with AI</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                          Company website
+                          <input
+                            type="url"
+                            value={analysisWebsite}
+                            onChange={(event) => setAnalysisWebsite(event.target.value)}
+                            placeholder="https://company.example"
+                            className="mt-1 w-full px-2.5 py-1.5 text-xs font-normal rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </label>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                          Industry / business model
+                          <input
+                            type="text"
+                            value={analysisBusiness}
+                            onChange={(event) => setAnalysisBusiness(event.target.value)}
+                            placeholder="e.g. B2B SaaS, real estate, admissions"
+                            className="mt-1 w-full px-2.5 py-1.5 text-xs font-normal rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={analyzingStages || (!analysisWebsite.trim() && !analysisBusiness.trim() && !space.description)}
+                          onClick={() => void handleRecommendStages(space)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-50"
+                        >
+                          {analyzingStages ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                          {analyzingStages ? "Researching…" : "Analyze & recommend"}
+                        </button>
+                      </div>
+                      {analysisError && (
+                        <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-300">{analysisError}</p>
+                      )}
+                      {stageRecommendation?.spaceId === space.id && (
+                        <div className="space-y-2 border-t border-indigo-200/70 dark:border-indigo-800/50 pt-2.5">
+                          <p className="text-[11px] text-slate-700 dark:text-zinc-300">
+                            <span className="font-bold">{stageRecommendation.industry}</span>
+                            {stageRecommendation.summary ? ` — ${stageRecommendation.summary}` : ""}
+                          </p>
+                          {stageRecommendation.calendar_guidance && (
+                            <p className="text-[11px] text-slate-600 dark:text-zinc-400">
+                              <span className="font-semibold">Calendar guidance: </span>
+                              {stageRecommendation.calendar_guidance}
+                            </p>
+                          )}
+                          {!stageRecommendation.web_search_used && (
+                            <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                              {stageRecommendation.web_search_configured
+                                ? "No industry search results were returned; recommendations use the submitted website and AI business knowledge."
+                                : "External industry search is not configured (set SERPER_API_KEY); recommendations use the submitted website and AI business knowledge."}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {stageRecommendation.stages.map((stage) => (
+                              <span
+                                key={stage.id}
+                                title={stage.calendar_reason || undefined}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-semibold bg-white/70 dark:bg-zinc-900/70"
+                                style={{ borderColor: `${stage.color}66`, color: stage.color }}
+                              >
+                                {stage.name}
+                                {stage.is_won ? " · Won" : stage.is_lost ? " · Lost" : ""}
+                                {stage.calendar_action === "meeting" ? " · Meeting" : stage.calendar_action === "followup" ? " · Follow-up" : ""}
+                              </span>
+                            ))}
+                          </div>
+                          {stageRecommendation.sources.length > 0 && (
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
+                              <span className="font-semibold text-slate-600 dark:text-zinc-400">Sources:</span>
+                              {stageRecommendation.sources.map((source) => (
+                                <a
+                                  key={`${source.title}-${source.url}`}
+                                  href={source.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-indigo-600 dark:text-indigo-400 hover:underline"
+                                >
+                                  {source.title}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleApplyRecommendation(space.id)}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                          >
+                            Use these stages (review before saving)
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Stage Rows */}

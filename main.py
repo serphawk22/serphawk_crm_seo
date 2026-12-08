@@ -99,6 +99,7 @@ from database import (
     RankingTracker,
     Remark,
     MarketplaceService,
+    SalesDailyReport,
     SEOAudit,
     ServiceCatalog,
     ServiceRequest,
@@ -2580,6 +2581,10 @@ class TaskSheetEntryRequest(BaseModel):
     expected_date: Optional[str] = None
 
 
+class SalesDailyReportRequest(BaseModel):
+    work_date: str
+
+
 class InvoiceCreateRequest(BaseModel):
     client_id: int
     proposal_id: Optional[int] = None
@@ -4515,7 +4520,12 @@ def test_email_integration(body: EmailIntegrationTestRequest, session: Session =
     return result
 
 @app.get("/users")
-def list_users(role: Optional[str] = None, include_deleted: bool = False, session: Session = Depends(get_session)):
+def list_users(
+    role: Optional[str] = None,
+    include_deleted: bool = False,
+    include_stats: bool = False,
+    session: Session = Depends(get_session),
+):
     from modules import sales_access
     query = select(User)
     if not include_deleted:
@@ -4531,7 +4541,22 @@ def list_users(role: Optional[str] = None, include_deleted: bool = False, sessio
         if roles:
             query = query.where(User.role.in_(roles))
     users = session.exec(query).all()
-    return {"users": [_user_dict(u) for u in users]}
+    user_rows = [_user_dict(u) for u in users]
+    if include_stats:
+        for user, row in zip(users, user_rows):
+            member_stats = _calculate_user_stats(user.id, session)
+            if not member_stats or member_stats.get("error"):
+                raise HTTPException(status_code=500, detail="Could not calculate team member statistics")
+            row["stats"] = {
+                "total_assigned": member_stats.get("total_assigned", 0),
+                "leads_count": member_stats.get("leads_assigned", 0),
+                "contacts_count": member_stats.get("contacts_count", 0),
+                "converted_count": member_stats.get("leads_converted", 0),
+                "deals_value": member_stats.get("total_business_made", 0),
+                "meetings_count": member_stats.get("meetings_count", 0),
+                "win_rate": member_stats.get("win_rate", 0),
+            }
+    return {"users": user_rows}
 
 
 @app.get("/users/{user_id}/stats")
@@ -4665,18 +4690,42 @@ def _calculate_user_stats(user_id: int, session: Session):
         # Leads assigned
         rep_leads = session.exec(select(Lead).where(Lead.owner_id == user.id).order_by(Lead.created_at.desc())).all()
         assigned_leads_count = len(rep_leads)
+        space_ids = {lead.space_id for lead in rep_leads if lead.space_id}
+        spaces_by_id = {}
+        if space_ids:
+            spaces_by_id = {
+                space.id: space
+                for space in session.exec(select(LeadSpace).where(LeadSpace.id.in_(space_ids))).all()
+            }
+
+        def terminal_stage_flag(lead, flag):
+            lead_status = str(lead.status or "").strip().casefold()
+            space = spaces_by_id.get(lead.space_id)
+            return bool(
+                lead_status
+                and space
+                and any(
+                    stage.get(flag)
+                    and str(stage.get("name", "")).strip().casefold() == lead_status
+                    for stage in (space.stages or [])
+                )
+            )
 
         # Converted leads
         converted_leads = [
             l for l in rep_leads
-            if l.is_converted or str(l.status or "").lower() in ("converted", "won", "student", "enrolled")
+            if l.is_converted
+            or str(l.status or "").strip().lower() in ("converted", "won", "student", "enrolled")
+            or terminal_stage_flag(l, "is_won")
         ]
         converted_leads_count = len(converted_leads)
 
         # Active handling ("doing" now)
         active_handling_leads = [
             l for l in rep_leads
-            if not l.is_converted and str(l.status or "").lower() not in ("lost", "closed", "inactive", "converted", "won", "student")
+            if not l.is_converted
+            and str(l.status or "").strip().lower() not in ("lost", "closed", "inactive", "converted", "won", "student")
+            and not terminal_stage_flag(l, "is_lost")
         ]
         active_handling_count = len(active_handling_leads)
 
@@ -10318,6 +10367,18 @@ def _task_sheet_dict(entry: TaskSheetEntry, session: Session) -> dict:
     }
 
 
+def _sales_daily_report_dict(report: SalesDailyReport, session: Session) -> dict:
+    user = session.get(User, report.user_id)
+    return {
+        **report.model_dump(),
+        "user_name": (user.name if user else None) or "Unknown user",
+        "user_email": user.email if user else None,
+        "user_role": _user_dict(user)["role"] if user else "Staff",
+        "created_at": report.created_at.isoformat(),
+        "updated_at": report.updated_at.isoformat(),
+    }
+
+
 def _task_sheet_period(q, period: Optional[str]):
     """Narrow a task-sheet query to today / yesterday / this_week / this_month."""
     today_d = datetime.utcnow().date()
@@ -10440,6 +10501,8 @@ def get_today_activity_for_task_sheet(
         or_(
             CallLog.assigned_to == target_user.name,
             CallLog.assigned_to == target_user.email,
+            CallLog.assigned_to == str(target_uid),
+            CallLog.created_by == target_uid,
         )
     )
     if tenant_id:
@@ -10819,6 +10882,138 @@ def generate_task_sheet_ai_summary(body: Dict[str, Any] = Body(...), session: Se
             "positive_rate": f"{overall}%", "total_negatives": totals["negatives"], "total_followups": totals["followups"],
             "total_meetings": totals["meetings"], "total_entries": len(entries), "completed_entries": completed,
             "time_spent_minutes": minutes, "executive_summary": summary, "comparison_table": table}
+
+
+@app.post("/task-sheet/reports")
+def submit_sales_daily_report(
+    body: SalesDailyReportRequest,
+    session: Session = Depends(get_session),
+):
+    """Save a daily report from CRM records and notify the tenant's administrators."""
+    salesperson = _current_user(session)
+    if not salesperson:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        work_date = datetime.strptime(body.work_date, "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="work_date must be YYYY-MM-DD")
+
+    activity = get_today_activity_for_task_sheet(
+        user_id=salesperson.id,
+        work_date=work_date,
+        session=session,
+    )
+    source_metrics = activity.get("metrics") or {}
+    metric_keys = (
+        "calls_count",
+        "meetings_count",
+        "new_leads_count",
+        "converted_leads_count",
+        "followups_count",
+        "payments_count",
+    )
+    metrics = {key: int(source_metrics.get(key) or 0) for key in metric_keys}
+    details = activity.get("details") or {}
+    tenant_id = current_tenant_id.get()
+    if tenant_id is None:
+        tenant_id = salesperson.tenant_id
+
+    report_query = select(SalesDailyReport).where(
+        SalesDailyReport.user_id == salesperson.id,
+        SalesDailyReport.work_date == work_date,
+    )
+    if tenant_id is None:
+        report_query = report_query.where(SalesDailyReport.tenant_id.is_(None))
+    else:
+        report_query = report_query.where(SalesDailyReport.tenant_id == tenant_id)
+    report = session.exec(report_query).first()
+    now = datetime.now(timezone.utc)
+    summary = f"CRM activity report for {work_date}, generated from recorded sales activity."
+    if report:
+        report.summary = summary
+        report.metrics = metrics
+        report.details = details
+        report.updated_at = now
+    else:
+        report = SalesDailyReport(
+            tenant_id=tenant_id,
+            user_id=salesperson.id,
+            work_date=work_date,
+            summary=summary,
+            metrics=metrics,
+            details=details,
+        )
+        session.add(report)
+
+    admin_query = select(User).where(
+        User.is_active.is_(True),
+        User.role.in_(("Admin", "SuperAdmin")),
+    )
+    if tenant_id is None:
+        admin_query = admin_query.where(User.tenant_id.is_(None))
+    else:
+        admin_query = admin_query.where(
+            or_(User.tenant_id == tenant_id, User.role == "SuperAdmin")
+        )
+    admins = session.exec(admin_query).all()
+    notified = 0
+    for admin in admins:
+        if admin.id == salesperson.id:
+            continue
+        session.add(
+            Notification(
+                tenant_id=tenant_id,
+                user_id=admin.id,
+                title="Sales daily report submitted",
+                message=f"{salesperson.name or salesperson.email} submitted the CRM activity report for {work_date}.",
+                type="info",
+                link=f"/task-sheet?view=daily-reports&work_date={work_date}&user_id={salesperson.id}",
+            )
+        )
+        notified += 1
+
+    session.commit()
+    session.refresh(report)
+    return {
+        "report": _sales_daily_report_dict(report, session),
+        "admin_notifications_sent": notified,
+    }
+
+
+@app.get("/task-sheet/reports")
+def list_sales_daily_reports(
+    work_date: Optional[str] = None,
+    user_id: Optional[int] = None,
+    session: Session = Depends(get_session),
+):
+    """List reports for the signed-in salesperson, or a date/rep selected by an admin."""
+    viewer = _current_user(session)
+    if not viewer:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    is_admin = _is_admin_user(viewer)
+    if not is_admin:
+        user_id = viewer.id
+    if work_date:
+        try:
+            work_date = datetime.strptime(work_date, "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="work_date must be YYYY-MM-DD")
+
+    query = select(SalesDailyReport).order_by(
+        SalesDailyReport.work_date.desc(),
+        SalesDailyReport.updated_at.desc(),
+    )
+    tenant_id = current_tenant_id.get()
+    if tenant_id is None and not is_admin:
+        tenant_id = viewer.tenant_id
+    if tenant_id is not None:
+        query = query.where(SalesDailyReport.tenant_id == tenant_id)
+    if user_id is not None:
+        query = query.where(SalesDailyReport.user_id == user_id)
+    if work_date:
+        query = query.where(SalesDailyReport.work_date == work_date)
+    reports = session.exec(query).all()
+    return {"reports": [_sales_daily_report_dict(item, session) for item in reports]}
 
 
 @app.delete("/notifications/clear-all/{user_id}")
@@ -14982,6 +15177,65 @@ class LeadSpaceUpdateRequest(BaseModel):
     stages: Optional[List[Dict[str, Any]]] = None
 
 
+def _normalize_lead_space_stages(stages: List[Dict[str, Any]]) -> List[dict]:
+    normalized = []
+    for idx, stage in enumerate(stages):
+        stage_name = str(stage.get("name", "")).strip()
+        if not stage_name:
+            continue
+        calendar_action = stage.get("calendar_action")
+        if calendar_action not in (None, "meeting", "followup", "none"):
+            raise HTTPException(status_code=422, detail="Invalid calendar action for pipeline stage")
+        try:
+            stage_order = int(stage.get("order", idx))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid pipeline stage order") from exc
+        is_won = bool(stage.get("is_won", False))
+        is_lost = bool(stage.get("is_lost", False))
+        if is_won and is_lost:
+            raise HTTPException(status_code=422, detail="A pipeline stage cannot be both Won and Lost")
+        stage_id = str(stage.get("id") or re.sub(r"[^a-zA-Z0-9]+", "_", stage_name).strip("_").lower() or f"stage_{idx}")
+        normalized.append({
+            "id": stage_id,
+            "name": stage_name,
+            "color": str(stage.get("color") or "#3B82F6"),
+            "order": stage_order,
+            "is_won": is_won,
+            "is_lost": is_lost,
+            "calendar_action": calendar_action,
+        })
+    return normalized
+
+
+class LeadPipelineRecommendationRequest(BaseModel):
+    business_name: str = ""
+    industry: str = ""
+    business_description: str = ""
+    website: Optional[str] = None
+
+
+@app.post("/lead-spaces/recommend-stages")
+def recommend_lead_pipeline_stages(
+    body: LeadPipelineRecommendationRequest,
+    session: Session = Depends(get_session),
+):
+    actor = _current_user(session)
+    if not actor or actor.role not in ("Admin", "SuperAdmin", "Demo", "SalesManager"):
+        raise HTTPException(status_code=403, detail="Only admins can generate pipeline recommendations")
+    try:
+        from modules.lead_pipeline_ai import PipelineResearchError, recommend_stages
+        return recommend_stages(
+            business_name=body.business_name,
+            industry=body.industry,
+            business_description=body.business_description,
+            website=body.website,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PipelineResearchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.get("/lead-spaces")
 def list_lead_spaces(session: Session = Depends(get_session)):
     tenant_id = current_tenant_id.get()
@@ -15075,20 +15329,7 @@ def create_lead_space(body: LeadSpaceCreateRequest, session: Session = Depends(g
     if not stages:
         stages = list(DEFAULT_SPACE_STAGES)
     else:
-        norm_stages = []
-        for idx, st in enumerate(stages):
-            st_name = str(st.get("name", "")).strip()
-            if not st_name:
-                continue
-            st_id = str(st.get("id") or re.sub(r"[^a-zA-Z0-9]+", "_", st_name).strip("_").lower() or f"stage_{idx}")
-            norm_stages.append({
-                "id": st_id,
-                "name": st_name,
-                "color": str(st.get("color") or "#3B82F6"),
-                "order": int(st.get("order", idx)),
-                "is_won": bool(st.get("is_won", False)),
-                "is_lost": bool(st.get("is_lost", False)),
-            })
+        norm_stages = _normalize_lead_space_stages(stages)
         if not norm_stages:
             norm_stages = list(DEFAULT_SPACE_STAGES)
         stages = norm_stages
@@ -15203,20 +15444,7 @@ def update_lead_space(space_id: int, body: LeadSpaceUpdateRequest, session: Sess
         space.is_default = body.is_default
 
     if body.stages is not None:
-        norm_stages = []
-        for idx, st in enumerate(body.stages):
-            st_name = str(st.get("name", "")).strip()
-            if not st_name:
-                continue
-            st_id = str(st.get("id") or re.sub(r"[^a-zA-Z0-9]+", "_", st_name).strip("_").lower() or f"stage_{idx}")
-            norm_stages.append({
-                "id": st_id,
-                "name": st_name,
-                "color": str(st.get("color") or "#3B82F6"),
-                "order": int(st.get("order", idx)),
-                "is_won": bool(st.get("is_won", False)),
-                "is_lost": bool(st.get("is_lost", False)),
-            })
+        norm_stages = _normalize_lead_space_stages(body.stages)
         if norm_stages:
             space.stages = norm_stages
 
