@@ -196,7 +196,7 @@ export default function LeadHeader({
                     setOpenEnrollment(true);
                     return;
                   }
-                  const stage = scheduleStage(val, isOn('institute'));
+                  const stage = scheduleStage(val);
                   if (stage) { setSchedule(stage); return; }
                   setStatusError('');
                   try {

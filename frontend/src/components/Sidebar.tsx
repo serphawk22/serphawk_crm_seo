@@ -77,6 +77,7 @@ const ITEM_FEATURE: Record<string, string> = {
 const ITEM_ADDON: Record<string, string> = {
   "item-website-leads": "public_lead_pages",
   "item-recruitment": "recruitment",
+  "item-hrms": "hrms",
   "item-support-sh": "support_sh",
   "item-command-center": "command_center", "item-revenue": "finance_suite", "item-business-costs": "finance_suite",
   "item-lead-sources": "lead_sources", "item-lead-source-analytics": "lead_source_analytics", "item-ownership": "ownership",
@@ -196,6 +197,7 @@ const defaultSidebarSections: SidebarSection[] = [
     items: [
       { id: "item-revenue", name: "Revenue Dashboard", icon: "TrendingUp", href: "/revenue", roles: ["Admin"] },
       { id: "item-business-costs", name: "Business Costs", icon: "IndianRupee", href: "/business-costs", roles: ["Admin"] },
+      { id: "item-hrms", name: "Employee HRMS", icon: "Users", href: "/hrms", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Intern", "ProjectMember", "Developer"] },
       { id: "item-recruitment", name: "Recruitment", icon: "Briefcase", href: "/recruitment", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Intern", "ProjectMember", "Developer"] },
       { id: "item-website-leads", name: "Website leads", icon: "Globe", href: "/website-leads", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions"] },
       { id: "item-lead-sources", name: "Lead Sources", icon: "Zap", href: "/lead-sources", roles: ["Admin", "SalesManager", "Employee", "Sales", "Admissions", "Demo"] },
@@ -284,7 +286,7 @@ interface SortableSectionProps {
 
 function SortableSection({ section, role, pathname, collapsed, isEditMode, onRenameSection, onRenameItem, unreadCount, inboxUnread, chatUnread = 0, favourites, onToggleFavourite, searchQuery, isOpen, onToggleSection }: SortableSectionProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: section.id, disabled: !isEditMode || collapsed });
-  const { setMobileOpen } = typeof useSidebar === "function" ? useSidebar() : { setMobileOpen: () => {} };
+  const { setMobileOpen } = useSidebar();
   const { t } = useLanguage();
   const { hasFeature, isOn } = useTenantConfig();
   const itemLabel = (item: SidebarItem) => {
@@ -550,9 +552,23 @@ function SidebarContent({ role }: SidebarProps) {
       .catch(() => undefined);
     return () => controller.abort();
   }, [recruitmentEnabled, userId, role]);
+  const [hrmsUserId, setHrmsUserId] = useState<number | undefined>();
+  const hrmsEnabled = isOn("hrms");
+  useEffect(() => {
+    if (!hrmsEnabled || !userId || role === "SuperAdmin") return;
+    const controller = new AbortController();
+    fetch(`${API_BASE_URL}/hrms/me`, { signal: controller.signal })
+      .then(response => { if (response.ok) setHrmsUserId(userId); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [hrmsEnabled, userId, role]);
   const navigationSections = pinDashboardNavigation(sections).map(section => ({
     ...section,
-    items: section.items.filter(item => item.id !== "item-recruitment" || (recruitmentEnabled && !!userId && recruitmentUserId === userId)),
+    items: section.items.filter(item => {
+      if (item.id === "item-recruitment") return recruitmentEnabled && !!userId && recruitmentUserId === userId;
+      if (item.id === "item-hrms") return hrmsEnabled && !!userId && hrmsUserId === userId;
+      return true;
+    }),
   }));
   const [favourites, setFavourites] = useState<string[]>(() => {
     // Restore cached favourites synchronously at first render instead of via

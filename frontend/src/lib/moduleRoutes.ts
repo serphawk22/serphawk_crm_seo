@@ -23,6 +23,7 @@ const PAGE_MODULES: ReadonlyArray<readonly [string, string]> = [
   ["/lead-sources", "lead_sources"], ["/lead-source-analytics", "lead_source_analytics"], ["/ownership", "ownership"],
   ["/dropped-clients", "dropped_clients"],
   ["/recruitment", "recruitment"],
+  ["/hrms", "hrms"],
   // institute
   ["/admissions", "institute"], ["/students", "institute"], ["/courses", "institute"], ["/batches", "institute"], ["/instructors", "institute"],
   ["/enrollments", "institute"], ["/schedule", "institute"], ["/institute-analytics", "institute"],

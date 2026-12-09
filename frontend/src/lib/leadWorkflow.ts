@@ -5,8 +5,9 @@ export const INSTITUTE_STAGES = [
 
 export type ScheduleStage = "Follow-up" | "Webinar Scheduled" | "Walk-in Scheduled" | "Meeting" | string;
 
-export function scheduleStage(stage: string, institute?: boolean): ScheduleStage | null {
+export function scheduleStage(stage: string): ScheduleStage | null {
   const s = (stage || "").toLowerCase();
+  if (/\b(?:attended|completed|cancelled|canceled|missed|no[\s-]?show)\b/.test(s)) return null;
   if (s.includes("follow")) return "Follow-up";
   if (s.includes("meeting") || s.includes("demo")) return "Meeting";
   if (s.includes("webinar")) return "Webinar Scheduled";

@@ -7,11 +7,13 @@ const mod = { exports: {} };
 new Function('module', 'exports', js)(mod, mod.exports);
 const { leadStages, scheduleStage } = mod.exports;
 
-assert.equal(scheduleStage('Webinar Scheduled', false), null, 'Other tenants must not open institute scheduling');
+assert.equal(scheduleStage('Webinar Scheduled'), 'Webinar Scheduled', 'Custom sales stages can schedule webinars');
 for (const stage of ['Follow-up', 'Webinar Scheduled', 'Walk-in Scheduled']) {
-  assert.equal(scheduleStage(stage, true), stage);
+  assert.equal(scheduleStage(stage), stage);
 }
-assert.equal(scheduleStage('Walk-in Attended', true), null);
+assert.equal(scheduleStage('Walk-in Attended'), null);
+assert.equal(scheduleStage('Webinar Not Attended'), null);
+assert.equal(scheduleStage('Demo Completed'), null);
 assert.deepEqual(leadStages(null, false, ['New'], ['Legacy stage', 'New']), ['New', 'Legacy stage']);
 assert.ok(leadStages(null, true, ['New'], []).includes('Webinar Not Attended'));
 assert.deepEqual(leadStages(['New', 'Custom'], true, [], ['Old']), ['New', 'Custom', 'Old'], 'Explicit tenant choices win; existing leads never vanish');
@@ -29,4 +31,4 @@ assert.equal(isInternalApi('https://api.test.evil/v2/leads', backend, origin), f
 assert.equal(isInternalApi('//evil.test/leads', backend, origin), false);
 assert.equal(isInternalApi('https://api.test/v20/leads', backend, origin), false);
 assert.equal(isInternalApi(new URL('https://api.test/v2/leads'), backend, origin), true);
-console.log('Lead workflow and API-origin checks passed (15 assertions).');
+console.log('Lead workflow and API-origin checks passed.');

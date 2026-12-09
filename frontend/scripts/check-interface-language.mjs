@@ -66,7 +66,7 @@ for (const language of ['es', 'en']) {
     'src/components/OnboardingChecklist.tsx': { 0: { completed: 0, total: 1, percent: 0, items: [{ key: 'brand', title: 'Add your company name', done: false, optional: false, link: '/settings' }] } },
     'src/components/CommandCenter.tsx': { 1: { attention: [{ key: 'overdue_tasks', label: 'Overdue tasks', count: 1 }], pipeline: { by_stage: [{ name: 'Negotiation', count: 1, value: 100 }] }, proposals: { recent: [] } }, 2: false },
     'src/components/followups/FollowUpsWidget.tsx': { 0: { overdue: 1, today: 2, pending: 3, completed_7d: 4 }, 1: [], 2: 'ok' },
-    'src/app/admin/branding/page.tsx': { 5: { industries: [], countries: [{ code: 'ES', name: 'Spain' }] }, 8: false },
+    'src/app/admin/branding/CompanySettingsPanel.tsx': { 5: { industries: [], countries: [{ code: 'ES', name: 'Spain' }] }, 8: false },
   });
   const check = (content, labels) => { for (const label of labels) assert.ok(content.includes(translate(label, language)), `${language}: rendered ${label}`); };
   let content = r.render('src/components/SalesManagerDashboard.tsx', 'SalesManagerDashboard', { name: 'Customer Name', stats: { metrics: {}, recent_activity: [] } });
@@ -81,9 +81,9 @@ for (const language of ['es', 'en']) {
   check(r.render('src/components/CommandCenter.tsx'), ['Dashboard', 'Overdue tasks', 'Negotiation', 'No pending follow-ups']);
   check(r.render('src/components/FeatureAccessNotice.tsx', 'default', { feature: 'Invoices', kind: 'module' }), ['Back to dashboard', 'What can I do next?']);
   content = r.render('src/components/GlobalFooter.tsx');
-  check(content, ['Contact Dev', 'Contact Admin']);
-  assert.ok(content.includes('Customer Brand') && content.includes('Varshith Rallabandi'));
-  content = r.render('src/app/admin/branding/page.tsx', 'CompanySettingsPanel');
+  check(content, ['Storefront', 'Knowledge Hub & Blogs', 'Privacy', 'Terms']);
+  assert.ok(content.includes('Customer Brand'));
+  content = r.render('src/app/admin/branding/CompanySettingsPanel.tsx', 'default');
   check(content, ['Company profile and settings', 'Company / brand name', 'Time zone', 'Lead statuses', 'Payment details']);
   assert.ok(content.includes(language === 'es' ? 'España' : 'Spain'));
   const { dashboardDateLabel } = r.load('src/lib/dashboardLocale.ts');
@@ -98,7 +98,7 @@ assert.equal(translate('Unknown {{field}}', 'es'), 'Unknown {{field}}');
 
 // Guard the dashboard and the screenshot's settings surfaces against new raw
 // English labels, including copy that is hidden behind dialogs or error paths.
-const surfaces = ['src/app/page.tsx', 'src/app/settings/page.tsx', 'src/app/admin/branding/page.tsx', 'src/app/admin/settings/components/SMTPSettingsTab.tsx',
+const surfaces = ['src/app/page.tsx', 'src/app/settings/page.tsx', 'src/app/admin/branding/CompanySettingsPanel.tsx', 'src/app/admin/settings/components/SMTPSettingsTab.tsx',
   ...['AdminDashboard', 'ClientDashboard', 'DeveloperDashboard', 'DemoDashboard', 'SalesManagerDashboard', 'OperationsDashboard', 'CommandCenter', 'DashboardManagement', 'SourceWinRates', 'InstituteAiReports', 'PageGuide', 'FeatureAccessNotice', 'LeadWebhookCard', 'OnboardingChecklist', 'GlobalFooter', 'EmailOTPVerification', 'PhoneInput', 'SalesAccessSettings', 'followups/FollowUpsWidget', 'followups/followupUi', 'analytics/kit'].map(name => `src/components/${name}.tsx`)];
 const technical = new Set(['SERP Hawk', 'CRM', 'X-API-Key', 'Varshith Rallabandi', 'V K Anjali', 'Gaurav Mehta', 'Brajesh Kumar', 'd', 's', 'Normal', 'Markdown', 'PDF']);
 let labels = 0;

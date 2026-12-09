@@ -30,7 +30,7 @@ export default function GlobalFooter() {
             rel="noopener noreferrer"
             className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
           >
-            Storefront
+            {t("Storefront")}
           </a>
           <span className="text-slate-300 dark:text-zinc-700">•</span>
           <a
@@ -39,7 +39,7 @@ export default function GlobalFooter() {
             rel="noopener noreferrer"
             className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
           >
-            Knowledge Hub &amp; Blogs
+            {t("Knowledge Hub & Blogs")}
           </a>
           <span className="text-slate-300 dark:text-zinc-700">•</span>
           <a
@@ -48,7 +48,7 @@ export default function GlobalFooter() {
             rel="noopener noreferrer"
             className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
           >
-            Privacy
+            {t("Privacy")}
           </a>
           <span className="text-slate-300 dark:text-zinc-700">•</span>
           <a
@@ -57,7 +57,7 @@ export default function GlobalFooter() {
             rel="noopener noreferrer"
             className="hover:text-indigo-600 dark:hover:text-indigo-400 transition underline underline-offset-2"
           >
-            Terms
+            {t("Terms")}
           </a>
         </div>
       </div>

@@ -70,11 +70,11 @@ type WizardStep = "recipient" | "cart" | "details";
 // ─── Currency Config & Conversions (1 USD = 83.5 INR) ──────────────────────────
 const USD_TO_INR_RATE = 83.5;
 
-export function toInr(usd: number): number {
+function toInr(usd: number): number {
   return Math.round(usd * USD_TO_INR_RATE * 100) / 100;
 }
 
-export function toUsd(inr: number): number {
+function toUsd(inr: number): number {
   return Math.round((inr / USD_TO_INR_RATE) * 100) / 100;
 }
 

@@ -100,5 +100,6 @@ assert.ok(!fs.existsSync('src/app/support/scmhub-cases/page.tsx'));
 const login = fs.readFileSync('src/app/login/page.tsx', 'utf8');
 assert.ok(!login.includes('handleDemoLogin'));
 assert.ok(!login.includes('Try the Admin Demo Account'));
-assert.ok(login.includes('/signup') && login.includes('/register'));
+assert.ok(login.includes('/signup'), 'Login links to the demo workspace signup');
+assert.ok(fs.existsSync('src/app/register/page.tsx'), 'Direct registration remains available');
 console.log(`CRM refinement checks passed: ${verified} translation keys, ${localizedLabels} product labels, canonical select values and retired modules.`);

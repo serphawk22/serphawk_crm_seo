@@ -75,8 +75,9 @@ if (typeof window !== 'undefined' && !(window as any)._fetchPatched) {
         config.headers = Object.fromEntries(headers);
       } catch (e) {}
     }
-    const recruitmentRequest = typeof resource === "string" && resource.startsWith(API_BASE_URL + "/recruitment/");
-    if (!navigator.onLine && !recruitmentRequest && config && config.method && config.method !== 'GET') {
+    const privatePeopleRequest = typeof resource === "string" &&
+      ["/recruitment/", "/hrms/"].some(prefix => resource.startsWith(API_BASE_URL + prefix));
+    if (!navigator.onLine && !privatePeopleRequest && config && config.method && config.method !== 'GET') {
       try {
         const { openDB } = await import('idb');
         const db = await openDB("crm-sync-queue", 1);

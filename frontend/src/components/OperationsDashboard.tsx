@@ -63,7 +63,7 @@ function OverviewChart({ title, data, href, money = false, localizeNames = false
           {t(title)} <ArrowUpRight className="w-3.5 h-3.5" />
         </Link>
         <span className="text-xs font-semibold text-slate-400 dark:text-zinc-500">
-          Total: {display(total)}
+          {t("Total:")} {display(total)}
         </span>
       </div>
       {total > 0 ? (
@@ -320,9 +320,9 @@ export default function OperationsDashboard({
           <div>
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 border border-emerald-400/30 text-emerald-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> Live Multi-Tenant Cashflow Ledger
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> {t("Live Multi-Tenant Cashflow Ledger")}
               </span>
-              <span className="text-[11px] text-slate-400 font-medium">Real-Time Enterprise P&amp;L</span>
+              <span className="text-[11px] text-slate-400 font-medium">{t("Real-Time Enterprise P&L")}</span>
             </div>
             <h2 className="text-sm sm:text-base font-bold text-slate-200 mt-1 flex items-center gap-2">
               <Wallet className="w-4 h-4 text-emerald-400" />
@@ -342,7 +342,7 @@ export default function OperationsDashboard({
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <Layers3 className="w-3.5 h-3.5" /> 360° Unified
+              <Layers3 className="w-3.5 h-3.5" /> {t("360° Unified")}
             </button>
             <button
               type="button"
@@ -353,7 +353,7 @@ export default function OperationsDashboard({
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <Building className="w-3.5 h-3.5" /> B2B Enterprise
+              <Building className="w-3.5 h-3.5" /> {t("B2B Enterprise")}
             </button>
             <button
               type="button"
@@ -364,7 +364,7 @@ export default function OperationsDashboard({
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <GraduationCap className="w-3.5 h-3.5" /> B2C Consumer
+              <GraduationCap className="w-3.5 h-3.5" /> {t("B2C Consumer")}
             </button>
           </div>
           )}
@@ -382,10 +382,10 @@ export default function OperationsDashboard({
               </span>
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-black bg-emerald-500/20 border border-emerald-400/30 text-emerald-300">
-                  <TrendingUp className="w-3.5 h-3.5" /> +{collectionRatio}% Realized
+                  <TrendingUp className="w-3.5 h-3.5" /> +{collectionRatio}{t("% Realized")}
                 </span>
                 <span className="text-xs text-slate-400 font-medium">
-                  across {activeCustomerCount} active {viewMode === "b2c" ? "students" : viewMode === "b2b" ? "accounts" : "clients & students"}
+                  {t("across")} {activeCustomerCount} {t("active")} {viewMode === "b2c" ? "students" : viewMode === "b2b" ? "accounts" : "clients & students"}
                 </span>
               </div>
             </div>
@@ -398,7 +398,7 @@ export default function OperationsDashboard({
                 href="/invoices"
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
               >
-                <Receipt className="w-3.5 h-3.5 text-emerald-400" /> New Invoice
+                <Receipt className="w-3.5 h-3.5 text-emerald-400" /> {t("New Invoice")}
               </Link>
             )}
             {hasFeature("proposals") && (
@@ -406,7 +406,7 @@ export default function OperationsDashboard({
                 href="/proposals"
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white shadow-xs transition-all active:scale-95"
               >
-                <FileText className="w-3.5 h-3.5 text-indigo-400" /> Send Proposal
+                <FileText className="w-3.5 h-3.5 text-indigo-400" /> {t("Send Proposal")}
               </Link>
             )}
             {hasFeature("finance_suite") && (
@@ -414,7 +414,7 @@ export default function OperationsDashboard({
                 href="/revenue"
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-black shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
               >
-                Financial Analytics <ArrowUpRight className="w-3.5 h-3.5" />
+                {t("Financial Analytics")} <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
             )}
           </div>
@@ -424,7 +424,7 @@ export default function OperationsDashboard({
         <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-3 pt-6 border-t border-white/10">
           <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/[0.08] backdrop-blur-xs">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-0.5">
-              Contracted &amp; Invoiced
+              {t("Contracted & Invoiced")}
             </span>
             <p className="text-lg sm:text-xl font-black text-white">{money(totalContracted)}</p>
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -434,7 +434,7 @@ export default function OperationsDashboard({
 
           <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/[0.08] backdrop-blur-xs">
             <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 block mb-0.5">
-              In-Flight Pipeline
+              {t("In-Flight Pipeline")}
             </span>
             <p className="text-lg sm:text-xl font-black text-indigo-200">{money(totalPipeline)}</p>
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -444,7 +444,7 @@ export default function OperationsDashboard({
 
           <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/[0.08] backdrop-blur-xs">
             <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block mb-0.5">
-              Pending Receivables
+              {t("Pending Receivables")}
             </span>
             <p className="text-lg sm:text-xl font-black text-amber-200">{money(totalReceivables)}</p>
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -454,11 +454,11 @@ export default function OperationsDashboard({
 
           <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/[0.08] backdrop-blur-xs">
             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block mb-0.5">
-              Avg Deal / Student Value
+              {t("Avg Deal / Student Value")}
             </span>
             <p className="text-lg sm:text-xl font-black text-emerald-200">{money(avgLTV)}</p>
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-              Average realization per account
+              {t("Average realization per account")}
             </p>
           </div>
         </div>
@@ -471,9 +471,9 @@ export default function OperationsDashboard({
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded-md text-[9px] font-extrabold tracking-wider uppercase bg-blue-600 text-white">
-              360° Live Cockpit
+              {t("360° Live Cockpit")}
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Real-Time Operational Execution</span>
+            <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">{t("Real-Time Operational Execution")}</span>
           </div>
           <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
             {viewMode === "b2c" ? "Consumer & Institute Operations" : viewMode === "b2b" ? "B2B Enterprise Pipeline Cockpit" : "Unified Enterprise 360° Command Center"}
@@ -487,7 +487,7 @@ export default function OperationsDashboard({
               href="/leads"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-xs transition-all active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 text-blue-500" /> New Lead
+              <Plus className="w-3.5 h-3.5 text-blue-500" /> {t("New Lead")}
             </Link>
           )}
           {viewMode !== "b2c" && hasFeature("clients") && (
@@ -495,7 +495,7 @@ export default function OperationsDashboard({
               href="/clients"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-indigo-500 hover:text-indigo-600 shadow-xs transition-all active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 text-indigo-500" /> B2B Client
+              <Plus className="w-3.5 h-3.5 text-indigo-500" /> {t("B2B Client")}
             </Link>
           )}
           {(viewMode === "b2c" || viewMode === "all") && hasFeature("institute") && (
@@ -503,7 +503,7 @@ export default function OperationsDashboard({
               href="/students"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-emerald-500 hover:text-emerald-600 shadow-xs transition-all active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 text-emerald-500" /> Student
+              <Plus className="w-3.5 h-3.5 text-emerald-500" /> {t("Student")}
             </Link>
           )}
           {hasFeature("meetings") && (
@@ -511,7 +511,7 @@ export default function OperationsDashboard({
               href="/meetings?new=true"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-purple-500 hover:text-purple-600 shadow-xs transition-all active:scale-95"
             >
-              <Calendar className="w-3.5 h-3.5 text-purple-500" /> Schedule Meeting
+              <Calendar className="w-3.5 h-3.5 text-purple-500" /> {t("Schedule Meeting")}
             </Link>
           )}
           {hasFeature("calls") && (
@@ -519,7 +519,7 @@ export default function OperationsDashboard({
               href="/calls"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-amber-500 hover:text-amber-600 shadow-xs transition-all active:scale-95"
             >
-              <Phone className="w-3.5 h-3.5 text-amber-500" /> Log Call
+              <Phone className="w-3.5 h-3.5 text-amber-500" /> {t("Log Call")}
             </Link>
           )}
           {(hasFeature("followups") || hasFeature("followup_board")) && (
@@ -527,7 +527,7 @@ export default function OperationsDashboard({
               href={hasFeature("followup_board") ? "/follow-ups" : "/followups"}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs transition-all active:scale-95 hover:opacity-95"
             >
-              <CalendarClock className="w-3.5 h-3.5" /> Follow-ups
+              <CalendarClock className="w-3.5 h-3.5" /> {t("Follow-ups")}
             </Link>
           )}
         </div>
@@ -588,12 +588,12 @@ export default function OperationsDashboard({
                 <Calendar className="w-3.5 h-3.5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Meetings &amp; Agenda</h3>
-                <p className="text-[10px] text-slate-400">Upcoming client &amp; admissions demos</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">{t("Meetings & Agenda")}</h3>
+                <p className="text-[10px] text-slate-400">{t("Upcoming client & admissions demos")}</p>
               </div>
             </div>
             <Link href="/meetings" className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5">
-              View all <ArrowRight className="w-3 h-3" />
+              {t("View all")} <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
 
@@ -630,9 +630,9 @@ export default function OperationsDashboard({
             ) : (
               <div className="text-center py-8">
                 <Calendar className="w-8 h-8 text-slate-300 dark:text-zinc-600 mx-auto mb-1.5" />
-                <p className="text-xs text-slate-400">No scheduled meetings today</p>
+                <p className="text-xs text-slate-400">{t("No scheduled meetings today")}</p>
                 <Link href="/meetings?new=true" className="inline-block mt-2 text-xs font-bold text-indigo-600 hover:underline">
-                  + Schedule a Meeting
+                  {t("+ Schedule a Meeting")}
                 </Link>
               </div>
             )}
@@ -649,12 +649,12 @@ export default function OperationsDashboard({
                 <Phone className="w-3.5 h-3.5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Recent Calls &amp; Logs</h3>
-                <p className="text-[10px] text-slate-400">Consultation calls &amp; outcomes</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">{t("Recent Calls & Logs")}</h3>
+                <p className="text-[10px] text-slate-400">{t("Consultation calls & outcomes")}</p>
               </div>
             </div>
             <Link href="/calls" className="text-xs font-bold text-amber-600 hover:text-amber-700 flex items-center gap-0.5">
-              Open calls <ArrowRight className="w-3 h-3" />
+              {t("Open calls")} <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
 
@@ -678,7 +678,7 @@ export default function OperationsDashboard({
                     </span>
                     {c.followup_needed && (
                       <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                        Follow-up
+                        {t("Follow-up")}
                       </span>
                     )}
                   </div>
@@ -687,9 +687,9 @@ export default function OperationsDashboard({
             ) : (
               <div className="text-center py-8">
                 <Phone className="w-8 h-8 text-slate-300 dark:text-zinc-600 mx-auto mb-1.5" />
-                <p className="text-xs text-slate-400">No calls recorded today</p>
+                <p className="text-xs text-slate-400">{t("No calls recorded today")}</p>
                 <Link href="/calls" className="inline-block mt-2 text-xs font-bold text-amber-600 hover:underline">
-                  + Log a Phone Call
+                  {t("+ Log a Phone Call")}
                 </Link>
               </div>
             )}
@@ -717,16 +717,16 @@ export default function OperationsDashboard({
             <div>
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                  B2B Engine
+                  {t("B2B Engine")}
                 </span>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Building className="w-4 h-4 text-indigo-500" /> B2B Deal Pipeline &amp; Accounts
+                  <Building className="w-4 h-4 text-indigo-500" /> {t("B2B Deal Pipeline & Accounts")}
                 </h2>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">Enterprise sales stages, contract values, and conversion velocity</p>
+              <p className="text-xs text-slate-400 mt-0.5">{t("Enterprise sales stages, contract values, and conversion velocity")}</p>
             </div>
             <Link href="/leads" className="text-xs font-bold text-indigo-600 hover:underline flex items-center gap-1">
-              Open Pipeline ↗
+              {t("Open Pipeline ↗")}
             </Link>
           </div>
 
@@ -762,34 +762,34 @@ export default function OperationsDashboard({
             <div>
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                  B2C Consumer
+                  {t("B2C Consumer")}
                 </span>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <GraduationCap className="w-4 h-4 text-emerald-500" /> Course Admissions &amp; Student Batches
+                  <GraduationCap className="w-4 h-4 text-emerald-500" /> {t("Course Admissions & Student Batches")}
                 </h2>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">Enrollment trajectory, batch seat fill, and installment collections</p>
+              <p className="text-xs text-slate-400 mt-0.5">{t("Enrollment trajectory, batch seat fill, and installment collections")}</p>
             </div>
             <Link href="/enrollments" className="text-xs font-bold text-emerald-600 hover:underline flex items-center gap-1">
-              All Enrollments ↗
+              {t("All Enrollments ↗")}
             </Link>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
             <div className="p-4 rounded-xl border border-emerald-500/20 bg-emerald-50/40 dark:bg-emerald-950/20">
-              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">Total Enrolled Students</span>
+              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{t("Total Enrolled Students")}</span>
               <p className="text-2xl font-black text-emerald-900 dark:text-emerald-100 mt-1">{institute.students}</p>
-              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">{institute.activeStudents} active in current batches</p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">{institute.activeStudents} {t("active in current batches")}</p>
             </div>
             <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-50/40 dark:bg-blue-950/20">
-              <span className="text-xs font-bold text-blue-800 dark:text-blue-300">Fee Realization</span>
+              <span className="text-xs font-bold text-blue-800 dark:text-blue-300">{t("Fee Realization")}</span>
               <p className="text-2xl font-black text-blue-900 dark:text-blue-100 mt-1">{money(institute.collected)}</p>
-              <p className="text-[11px] text-blue-700 dark:text-blue-400 mt-0.5">of {money(institute.booked)} total booked fees</p>
+              <p className="text-[11px] text-blue-700 dark:text-blue-400 mt-0.5">{t("of")} {money(institute.booked)} {t("total booked fees")}</p>
             </div>
             <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-50/40 dark:bg-amber-950/20">
-              <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Outstanding Fee Dues</span>
+              <span className="text-xs font-bold text-amber-800 dark:text-amber-300">{t("Outstanding Fee Dues")}</span>
               <p className="text-2xl font-black text-amber-900 dark:text-amber-100 mt-1">{money(institute.due)}</p>
-              <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">Pending student installment balance</p>
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">{t("Pending student installment balance")}</p>
             </div>
           </div>
         </section>
@@ -803,10 +803,10 @@ export default function OperationsDashboard({
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <DollarSign className="w-4 h-4 text-emerald-500" /> {t("admin_dashboard.financial_overview")}
               </h2>
-              <p className="text-xs text-slate-400">Monthly billing velocity, collected revenue vs expenses</p>
+              <p className="text-xs text-slate-400">{t("Monthly billing velocity, collected revenue vs expenses")}</p>
             </div>
             <Link href="/revenue" className="text-xs font-bold text-emerald-600 hover:underline flex items-center gap-1">
-              Full Breakdown <ArrowRight className="w-3.5 h-3.5" />
+              {t("Full Breakdown")} <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
           <div className="h-64 mt-4">
@@ -851,10 +851,10 @@ export default function OperationsDashboard({
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Target className="w-4 h-4 text-purple-500" /> {t("Source conversion")}
               </h2>
-              <p className="text-xs text-slate-400">Conversion efficiency and win rates by discovery channel (Google Ads, Meta Ads, Website)</p>
+              <p className="text-xs text-slate-400">{t("Conversion efficiency and win rates by discovery channel (Google Ads, Meta Ads, Website)")}</p>
             </div>
             <Link href="/leads" className="text-xs font-bold text-purple-600 hover:underline">
-              View All Leads ↗
+              {t("View All Leads ↗")}
             </Link>
           </div>
           <div className="mt-3 overflow-x-auto">
@@ -896,17 +896,17 @@ export default function OperationsDashboard({
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Briefcase className="w-4 h-4 text-blue-500" /> {t("Project progress")}
               </h2>
-              <p className="text-xs text-slate-400">Active client project milestones and ticket delivery</p>
+              <p className="text-xs text-slate-400">{t("Active client project milestones and ticket delivery")}</p>
             </div>
             <Link href="/projects" className="text-xs font-bold text-blue-600 hover:underline">
-              All Projects ↗
+              {t("All Projects ↗")}
             </Link>
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {operations.projectProgress?.map(project => (
               <Link key={project.id} href={`/projects/${project.id}`} className="rounded-xl border border-slate-200/80 dark:border-white/10 p-3.5 bg-slate-50/50 dark:bg-zinc-800/40 hover:border-blue-500 transition-all">
                 <b className="text-sm text-slate-900 dark:text-white">{project.name}</b>
-                <p className="text-xs text-[var(--text-secondary)] mt-1">{t(project.status)} · {project.progress}% completed</p>
+                <p className="text-xs text-[var(--text-secondary)] mt-1">{t(project.status)} · {project.progress}{t("% completed")}</p>
                 <div className="w-full bg-slate-200 dark:bg-zinc-700 h-1.5 rounded-full mt-2.5 overflow-hidden">
                   <div className="bg-blue-600 h-full rounded-full transition-all" style={{ width: `${project.progress}%` }} />
                 </div>
@@ -927,7 +927,7 @@ export default function OperationsDashboard({
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Activity className="w-4 h-4 text-indigo-500" /> {t("admin_dashboard.team_engagement")}
               </h2>
-              <p className="text-xs text-slate-400">Daily interaction volume: Activities, outreach emails, and logged calls</p>
+              <p className="text-xs text-slate-400">{t("Daily interaction volume: Activities, outreach emails, and logged calls")}</p>
             </div>
           </div>
           <div className="h-64 mt-4">
@@ -959,7 +959,7 @@ export default function OperationsDashboard({
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Clock className="w-4 h-4 text-slate-400" /> {t("admin_dashboard.recent_activity")}
               </h2>
-              <p className="text-xs text-slate-400">Live 360° company interaction and audit log</p>
+              <p className="text-xs text-slate-400">{t("Live 360° company interaction and audit log")}</p>
             </div>
           </div>
           <ul className="mt-3 divide-y divide-slate-100 dark:divide-white/5">

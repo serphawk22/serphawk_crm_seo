@@ -28,6 +28,10 @@ from addons.recruitment import reporting as _recruitment_reporting, workflow as 
 from addons.recruitment.routes import router as _recruitment_router
 
 ROUTERS.append(_recruitment_router)
+from addons.hrms import changes as _hrms_changes, documents as _hrms_documents, lifecycle as _hrms_lifecycle
+from addons.hrms.routes import router as _hrms_router
+
+ROUTERS.append(_hrms_router)
 
 
 def register(app) -> None:
