@@ -357,10 +357,12 @@ def delete_tenant(tenant_id: int, body: DeleteTenantRequest, session: Session = 
         raise HTTPException(status_code=409, detail="Delete this client's linked demo workspaces first")
     # Recruitment files live outside the database and have their own retention controls.
     from addons.recruitment.models import CandidateDocument
+    from addons.hrms.models import EmployeeDocument
     session.exec(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()).one()
-    if session.exec(select(CandidateDocument.id).where(CandidateDocument.tenant_id == tenant_id)
-                    .execution_options(skip_tenant=True).limit(1)).first():
-        raise HTTPException(409, "A company Admin must remove the private recruitment files before this workspace is deleted.")
+    for document in (CandidateDocument, EmployeeDocument):
+        if session.exec(select(document.id).where(document.tenant_id == tenant_id)
+                        .execution_options(skip_tenant=True).limit(1)).first():
+            raise HTTPException(409, "A company Admin must remove private recruitment and HR files before deleting this workspace.")
     from modules.demo_accounts import delete_workspace
     try:
         return {"success": True, **delete_workspace(session, tenant.id)}

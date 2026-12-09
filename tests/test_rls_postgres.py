@@ -99,6 +99,21 @@ class RlsPostgres(unittest.TestCase):
             with Session(self.app) as session:
                 self.assertEqual(session.execute(matching).scalar(), expected)
 
+    def test_hrms_tables_are_tenant_protected(self):
+        names = {name for name in SQLModel.metadata.tables if name.startswith("hrms_")}
+        self.assertIn("hrms_employees", names)
+        self.assertIn("hrms_payslips", names)
+        self.assertTrue(names.issubset(self.protected))
+        from addons.hrms.models import OrganizationUnit
+        _tenant.set(2)
+        with Session(self.app) as session:
+            session.add(OrganizationUnit(tenant_id=2, kind="Department", name="HRMS fixture"))
+            session.commit()
+        _tenant.set(3)
+        with Session(self.app) as session:
+            self.assertEqual(session.execute(text("SELECT count(*) FROM hrms_organization_units")).scalar(), 0)
+
+
     def test_bare_connection_fails_closed(self):
         with self.app.connect() as c:
             self.assertEqual(c.execute(text("SELECT count(*) FROM leads")).scalar(), 0)

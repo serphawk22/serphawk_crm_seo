@@ -8,7 +8,7 @@ import { Building2, Loader2, Settings, Shield, User, Check, KeyRound, Bell, Laye
 import { API_BASE_URL } from "@/config";
 import { useRole } from "@/context/RoleContext";
 import { useTenantConfig } from "@/context/TenantConfigContext";
-import { CompanySettingsPanel } from "@/app/admin/branding/page";
+import CompanySettingsPanel from "@/app/admin/branding/CompanySettingsPanel";
 import NotificationEmailRecipientsTab from "./components/NotificationEmailRecipientsTab";
 import LeadSpacesSettingsTab from "./components/LeadSpacesSettingsTab";
 import PhoneInput from "@/components/PhoneInput";
@@ -77,7 +77,7 @@ function SettingsContent() {
     { key: "security", label: "Security", Icon: Shield },
     ...(role === "Admin" || role === "SuperAdmin" ? [
       { key: "lead-spaces", label: "Lead Spaces & Pipelines", Icon: Layers },
-      { key: "company", label: "Company Settings", Icon: Building2 },
+      ...(role === "Admin" ? [{ key: "company", label: "Company Settings", Icon: Building2 }] : []),
       { key: "notifications", label: "Email Notifications", Icon: Bell },
     ] : [])
   ];
@@ -134,7 +134,7 @@ function SettingsContent() {
 
       {active === "lead-spaces" && (role === "Admin" || role === "SuperAdmin") ? (
         <LeadSpacesSettingsTab />
-      ) : active === "company" && (role === "Admin" || role === "SuperAdmin") ? (
+      ) : active === "company" && role === "Admin" ? (
         <CompanySettingsPanel embedded />
       ) : active === "notifications" && (role === "Admin" || role === "SuperAdmin") ? (
         <NotificationEmailRecipientsTab />

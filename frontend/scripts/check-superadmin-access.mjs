@@ -44,6 +44,7 @@ function harness({ role = 'SuperAdmin', path = '/admin/telemetry', inspection, r
     if (name === '@/context/TenantConfigContext') return { useTenantConfig: () => ({
       loaded: true, features: { demo_accounts: false }, refresh: () => {}, hasFeature: () => false, isOn: () => false,
     }) };
+    if (name === '@/context/SidebarContext') return { useSidebar: () => ({ setMobileOpen() {} }) };
     if (name === 'next/navigation') return { usePathname: () => path };
     if (name === '@/context/LanguageContext') return { useLanguage: () => ({ t: key => key }) };
     if (name === '@/lib/utils') return { cn: (...values) => values.join(' ') };

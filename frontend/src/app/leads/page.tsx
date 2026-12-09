@@ -670,16 +670,15 @@ export default function LeadsPage() {
       s => s.name?.toLowerCase() === newStatus.toLowerCase()
     );
     const action = targetStageDef?.calendar_action;
-    const lower = newStatus.toLowerCase();
+    const inferredStage = scheduleStage(newStatus);
 
-    if (action === "meeting" || (!action && (lower.includes("meeting") || lower.includes("demo")))) {
+    if (action === "meeting" || (!action && inferredStage === "Meeting")) {
       setMeetingScheduleLead(lead);
       return;
     }
-    if (action === "followup" || (!action && (lower.includes("follow") || lower.includes("webinar") || lower.includes("walk-in")))) {
-      const scheduledStage = scheduleStage(newStatus, institute) || "Follow-up";
-      setSchedule({ lead, stage: scheduledStage });
-      return;
+    if (action === "followup" || (!action && inferredStage !== null)) {
+      const stage = inferredStage === "Meeting" ? "Follow-up" : inferredStage || "Follow-up";
+      setSchedule({ lead, stage });
     }
   };
 
@@ -848,7 +847,7 @@ export default function LeadsPage() {
     const leadSpacePayload = { space_id: selectedSpaceId || (selectedSpace ? selectedSpace.id : null) };
     try {
       if (editLead) {
-        const stage = scheduleStage(form.status, institute);
+        const stage = scheduleStage(form.status);
         const response = await fetch(`${API_BASE_URL}/leads/${editLead.id}`, {
           method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...form, ...instituteFields, ...leadSpacePayload, custom_fields: cfObj, status: stage ? editLead.status : form.status }),
@@ -898,7 +897,7 @@ export default function LeadsPage() {
 
         if (!isAdmin) {
           // Salesperson creates lead: automatically assign to themselves
-          const stage = scheduleStage(form.status, institute);
+          const stage = scheduleStage(form.status);
           const payload = { ...form, ...instituteFields, ...leadSpacePayload, custom_fields: cfObj, status: stage ? 'New' : form.status, owner_id: user?.id || null };
           const response = await fetch(`${API_BASE_URL}/leads`, {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -933,7 +932,7 @@ export default function LeadsPage() {
     setShowSalesAssign(false);
     try {
       const payload = { ...pendingLeadForm };
-      const stage = scheduleStage(payload.status, institute);
+      const stage = scheduleStage(payload.status);
       if (stage) payload.status = 'New';
       if (employeeId) payload.owner_id = employeeId;
       const response = await fetch(`${API_BASE_URL}/leads`, {
@@ -2706,7 +2705,7 @@ export default function LeadsPage() {
           onCreateAnyway={async () => {
             setDuplicateMatch(null);
             if (!isAdmin) {
-              const stage = scheduleStage(duplicateMatch.incoming.status, institute);
+              const stage = scheduleStage(duplicateMatch.incoming.status);
               const payload = { ...duplicateMatch.incoming, status: stage ? 'New' : duplicateMatch.incoming.status, owner_id: user?.id || null };
               const response = await fetch(`${API_BASE_URL}/leads`, {
                 method: "POST", headers: { "Content-Type": "application/json" },

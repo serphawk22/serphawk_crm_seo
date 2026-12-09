@@ -19,6 +19,7 @@ function harness(role, tab = 'profile', language = 'en') {
     if (name === '@/context/RoleContext') return { useRole: () => ({ user, role, logout: () => { loggedOut = true; }, updateProfile: value => updated.push(value) }) };
     if (name === '@/context/TenantConfigContext') return { useTenantConfig: () => ({ hasFeature: () => true }) };
     if (name === 'next/navigation') return { useRouter: () => ({ replace() {} }), useSearchParams: () => new URLSearchParams({ tab }) };
+    if (name === '@/app/admin/branding/CompanySettingsPanel') return { default: 'CompanySettingsPanel' };
     if (name === '@/config') return { API_BASE_URL: 'https://api.test' };
     if (name === '@/lib/phone') return { isPlausiblePhone: () => true };
     return new Proxy({}, { get: (_, key) => String(key) });
