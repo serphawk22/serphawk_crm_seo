@@ -21,21 +21,21 @@ class BotVerificationTests(unittest.TestCase):
         response.json.return_value = result
         with mock.patch("addons.lead_capture.routes.turnstile_settings.credentials", return_value=("site-key", secret)), \
              mock.patch("addons.lead_capture.routes.requests.post", return_value=response):
-            verify_bot("verification-token", "dapros.serphawk.in")
+            verify_bot("verification-token", "dapros.crm.serphawk.in")
 
     def test_success_requires_company_hostname_and_action(self):
-        self.verify({"success": True, "hostname": "dapros.serphawk.in", "action": "lead_capture"})
+        self.verify({"success": True, "hostname": "dapros.crm.serphawk.in", "action": "lead_capture"})
 
     def test_another_company_hostname_is_rejected(self):
         from fastapi import HTTPException
         with self.assertRaises(HTTPException) as error:
-            self.verify({"success": True, "hostname": "scmhb.serphawk.in", "action": "lead_capture"})
+            self.verify({"success": True, "hostname": "scmhb.crm.serphawk.in", "action": "lead_capture"})
         self.assertEqual(error.exception.status_code, 422)
 
     def test_missing_action_is_rejected(self):
         from fastapi import HTTPException
         with self.assertRaises(HTTPException) as error:
-            self.verify({"success": True, "hostname": "dapros.serphawk.in"})
+            self.verify({"success": True, "hostname": "dapros.crm.serphawk.in"})
         self.assertEqual(error.exception.status_code, 422)
 
     def test_dummy_secret_is_rejected(self):
@@ -48,15 +48,15 @@ class BotVerificationTests(unittest.TestCase):
 class LeadCapture(TenantIsolationBase):
     def setUp(self):
         super().setUp()
-        self.env = mock.patch.dict(os.environ, {"COMPANY_PROXY_SECRET": "test-only-company-secret"})
+        self.env = mock.patch.dict(os.environ, {"COMPANY_PROXY_SECRET": "test-only-company-secret", "CRM_ALLOW_LEGACY_HOSTS": "0"})
         self.env.start(); self.addCleanup(self.env.stop)
         def sign_apex(request):
             if request.headers.pop("x-test-unsigned", None) or "x-company-host" in request.headers:
                 return
             stamp = str(int(time.time()))
             target = request.url.raw_path.decode("ascii")
-            request.headers.update({"x-company-host": "serphawk.in", "x-company-time": stamp,
-                "x-company-signature": domains.signature(request.method, target, "serphawk.in", stamp, request.content)})
+            request.headers.update({"x-company-host": "crm.serphawk.in", "x-company-time": stamp,
+                "x-company-signature": domains.signature(request.method, target, "crm.serphawk.in", stamp, request.content)})
         self.client.event_hooks["request"].append(sign_apex)
         self.bot = mock.patch("addons.lead_capture.routes.verify_bot")
         self.bot.start(); self.addCleanup(self.bot.stop)
@@ -70,19 +70,19 @@ class LeadCapture(TenantIsolationBase):
                 features.set_features(s, tid, {"public_lead_pages": True})
                 tenant_settings.update_settings(s, tid, {"lead_form_published": {**default_form(), "revision": self.revision}, "brand_name": slug})
 
-    def signed(self, method, path, body=None, host="dapros.serphawk.in", uid=None):
+    def signed(self, method, path, body=None, host="dapros.crm.serphawk.in", uid=None, *, follow_redirects=True):
         data = json.dumps(body).encode() if body is not None else b""
         stamp = str(int(time.time()))
         headers = {"x-company-host": host, "x-company-time": stamp,
                    "x-company-signature": domains.signature(method, path, host, stamp, data), "content-type": "application/json"}
         if uid: headers["X-User-ID"] = str(uid)
-        return self.client.request(method, path, content=data, headers=headers)
+        return self.client.request(method, path, content=data, headers=headers, follow_redirects=follow_redirects)
 
     def body(self, **patch):
         return {"submission_id": str(uuid.uuid4()), "revision": self.revision,
                 "fields": {"name": "Prospect", "email": "new@example.test"}, "attribution": {"current": {"utm_source": "google", "utm_medium": "cpc", "utm_campaign": "summer"}}, **patch}
 
-    def submit(self, body=None, host="dapros.serphawk.in"):
+    def submit(self, body=None, host="dapros.crm.serphawk.in"):
         return self.signed("POST", "/internal/lead-capture/submit", body or self.body(), host)
 
     def test_submit_scoped_and_retry_is_idempotent(self):
@@ -94,7 +94,7 @@ class LeadCapture(TenantIsolationBase):
             enquiries = s.exec(select(Enquiry).execution_options(skip_tenant=True)).all()
             self.assertEqual(len(enquiries), 1)
             row = enquiries[0]
-            self.assertEqual((row.tenant_id, row.receiving_company_name, row.hostname), (2, "dapros", "dapros.serphawk.in"))
+            self.assertEqual((row.tenant_id, row.receiving_company_name, row.hostname), (2, "dapros", "dapros.crm.serphawk.in"))
             lead = s.exec(select(Lead).where(Lead.id == row.lead_id).execution_options(skip_tenant=True)).first()
             self.assertIsNone(lead.website)
             self.assertIsNone(lead.owner_id)
@@ -112,7 +112,7 @@ class LeadCapture(TenantIsolationBase):
             self.assertEqual(sum(r.new_lead for r in rows), 1)
 
     def test_same_contact_different_company(self):
-        self.submit(); self.submit(host="scmhb.serphawk.in")
+        self.submit(); self.submit(host="scmhb.crm.serphawk.in")
         with Session(S.ENGINE) as s:
             rows = s.exec(select(Enquiry).execution_options(skip_tenant=True)).all()
             self.assertEqual({r.tenant_id for r in rows}, {2, 3})
@@ -121,13 +121,43 @@ class LeadCapture(TenantIsolationBase):
     def test_tenant_spoofing_rejected(self):
         body = self.body(); body["fields"]["tenant_id"] = 3
         self.assertEqual(self.submit(body).status_code, 422)
-        self.assertEqual(self.submit(host="unknown.serphawk.in").status_code, 404)
+        self.assertEqual(self.submit(host="unknown.crm.serphawk.in").status_code, 404)
 
     def test_wrong_account_and_bad_signature(self):
         r = self.signed("GET", "/leads", uid=self.users[3])
         self.assertEqual(r.status_code, 403)
-        r = self.client.get("/leads", headers={"x-company-host": "dapros.serphawk.in", "x-company-time": "0"})
+        r = self.client.get("/leads", headers={"x-company-host": "dapros.crm.serphawk.in", "x-company-time": "0"})
         self.assertEqual(r.status_code, 403)
+
+    def test_domain_cutover_accepts_only_active_nested_tenants(self):
+        path = "/internal/company-brand"
+        new_host = "dapros.crm.serphawk.in"
+        legacy_host = "dapros.serphawk.in"
+        self.assertEqual(self.signed("GET", path, host=new_host).json()["brand_name"], "dapros")
+        for host in ("serphawk.in", legacy_host, "more." + new_host, "other.example", "unknown.crm.serphawk.in"):
+            self.assertEqual(self.signed("GET", path, host=host).status_code, 404, host)
+        with mock.patch.dict(os.environ, {"CRM_ALLOW_LEGACY_HOSTS": "1"}):
+            self.assertEqual(self.signed("GET", path, host=legacy_host).json()["brand_name"], "dapros")
+            self.assertEqual(self.signed("GET", path, host="serphawk.in").json(), {"company": False})
+        with Session(S.ENGINE) as session:
+            row = session.exec(select(TenantDomain).where(TenantDomain.slug == "dapros").execution_options(skip_tenant=True)).one()
+            row.retired = True
+            session.add(row)
+            session.commit()
+        self.assertEqual(self.signed("GET", path, host=new_host).status_code, 404)
+
+    def test_google_sso_uses_crm_callback_and_the_verified_company_origin(self):
+        from urllib.parse import parse_qs, urlencode, urlparse
+
+        query = urlencode({"return_origin": "https://scmhb.crm.serphawk.in"})
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "fixture", "GOOGLE_CLIENT_SECRET": "fixture"}):
+            response = self.signed("GET", f"/auth/google/sso?{query}", follow_redirects=False)
+        self.assertEqual(response.status_code, 307, response.text)
+        location = parse_qs(urlparse(response.headers["location"]).query)
+        self.assertEqual(location["redirect_uri"], ["https://crm.serphawk.in/api/backend/auth/google/callback"])
+        state = self.main.auth_tokens.verify_payload(location["state"][0], purpose="google_oauth_state")
+        self.assertEqual(state["return_origin"], "https://dapros.crm.serphawk.in")
+        self.assertEqual(state["tenant_id"], 2)
 
     def test_login_redirect_signal_requires_valid_credentials_on_the_wrong_domain(self):
         password = "test-password"
@@ -143,7 +173,7 @@ class LeadCapture(TenantIsolationBase):
         self.assertEqual(wrong.status_code, 403)
         self.assertEqual(wrong.json()["detail"]["code"], "wrong_company")
         self.assertNotIn("token", wrong.json())
-        correct = self.signed("POST", "/login", {"email": email, "password": password}, host="serphawk.in")
+        correct = self.signed("POST", "/login", {"email": email, "password": password}, host="crm.serphawk.in")
         self.assertEqual(correct.status_code, 200, correct.text)
 
     def test_local_development_allows_loopback_branding_without_proxy_headers(self):
@@ -158,10 +188,10 @@ class LeadCapture(TenantIsolationBase):
         with mock.patch.dict(os.environ, {"COMPANY_LOCAL_DEVELOPMENT": "0"}):
             self.assertEqual(self.client.get("/internal/company-brand", headers={"host": "localhost:8000", "x-test-unsigned": "1"}).status_code, 403)
         with mock.patch.dict(os.environ, {"COMPANY_LOCAL_DEVELOPMENT": "1"}):
-            for host in ("serphawk.in", "dapros.serphawk.in", "untrusted.example"):
+            for host in ("crm.serphawk.in", "dapros.crm.serphawk.in", "untrusted.example"):
                 self.assertEqual(self.client.get("/internal/company-brand", headers={"host": host, "x-test-unsigned": "1"}).status_code, 403)
             response = self.client.get("/internal/company-brand", headers={
-                "host": "localhost:8000", "x-company-host": "dapros.serphawk.in",
+                "host": "localhost:8000", "x-company-host": "dapros.crm.serphawk.in",
                 "x-company-time": str(int(time.time())), "x-company-signature": "invalid"})
             self.assertEqual(response.status_code, 403)
 
@@ -267,7 +297,7 @@ class LeadCapture(TenantIsolationBase):
             r = self.client.post("/auth/forgot-password", json={"email": "admin2@t2.test", "redirect_url": "https://attacker.test"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(set(r.json()), {"message"})
-        self.assertTrue(send.call_args.args[1].startswith("https://dapros.serphawk.in/reset-password?"))
+        self.assertTrue(send.call_args.args[1].startswith("https://dapros.crm.serphawk.in/reset-password?"))
 
     def test_draft_is_not_public_and_prelogin_brand_has_no_settings_secrets(self):
         with Session(S.ENGINE) as s:
@@ -275,7 +305,7 @@ class LeadCapture(TenantIsolationBase):
         r = self.signed("GET", "/internal/company-brand")
         self.assertEqual(r.json()["brand_name"], "dapros")
         self.assertNotIn("private-key", r.text)
-        self.assertEqual(self.signed("GET", "/internal/lead-capture/config", host="serphawk.in").status_code, 404)
+        self.assertEqual(self.signed("GET", "/internal/lead-capture/config", host="crm.serphawk.in").status_code, 404)
 
     def test_prelogin_brand_advertises_only_the_verified_company_published_form(self):
         path = "/internal/company-brand"
@@ -286,12 +316,12 @@ class LeadCapture(TenantIsolationBase):
         with Session(S.ENGINE) as session:
             tenant_settings.update_settings(session, 2, {"lead_form_published": None, "lead_form_draft": default_form()})
         self.assertFalse(self.signed("GET", path).json()["lead_form_available"])
-        self.assertTrue(self.signed("GET", path, host="scmhb.serphawk.in").json()["lead_form_available"])
+        self.assertTrue(self.signed("GET", path, host="scmhb.crm.serphawk.in").json()["lead_form_available"])
         with Session(S.ENGINE) as session:
             tenant_settings.update_settings(session, 2, {"lead_form_published": {**default_form(), "revision": self.revision}})
             features.set_features(session, 2, {"public_lead_pages": False})
         self.assertFalse(self.signed("GET", path).json()["lead_form_available"])
-        self.assertEqual(self.signed("GET", path, host="serphawk.in").json(), {"company": False})
+        self.assertEqual(self.signed("GET", path, host="crm.serphawk.in").json(), {"company": False})
 
     def test_enforced_host_context_and_changed_body_rejected(self):
         self.assertEqual(self.client.get("/leads", headers={**self.as_tenant(2), "x-test-unsigned": "1"}).status_code, 403)

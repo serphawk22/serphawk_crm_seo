@@ -20,9 +20,13 @@ const compiled = ts.transpileModule(tsSource, {
 }).outputText;
 
 const mod = { exports: {} };
+const config = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'src/lib/companyConfig.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: config.exports });
 const customRequire = (id) => {
   if (id === 'server-only') return {};
-  if (id === '@/lib/companyConfig') return { COMPANY_BASE_DOMAIN: 'serphawk.in' };
+  if (id === '@/lib/companyConfig') return config.exports;
   if (id === 'next/server') return {};
   return require(id);
 };
@@ -42,6 +46,7 @@ vm.runInNewContext(compiled, {
     env: {
       NODE_ENV: 'test',
       BACKEND_URL: 'http://127.0.0.1:8000',
+      COMPANY_PROXY_SECRET: 'fixture-secret',
     },
   },
   fetch: sandboxFetch,
@@ -53,6 +58,10 @@ vm.runInNewContext(compiled, {
 });
 
 const { companyFetch } = mod.exports;
+const { crmHostKind } = config.exports;
+assert.equal(crmHostKind('approach.crm.serphawk.in'), 'tenant');
+assert.equal(crmHostKind('approach.serphawk.in', true), 'tenant');
+assert.equal(crmHostKind('other.approach.crm.serphawk.in', true), null);
 
 function makeRequest(targetPath = '/facilitator/api/v1/public/exports/tok-123') {
   return {
@@ -60,6 +69,20 @@ function makeRequest(targetPath = '/facilitator/api/v1/public/exports/tok-123') 
     headers: new Headers({ host: 'crm.serphawk.in', accept: 'application/json' }),
     nextUrl: { pathname: `/api/backend${targetPath}`, search: '' },
   };
+}
+
+{
+  const request = makeRequest();
+  request.headers.set('host', 'approach.crm.serphawk.in');
+  mockFetchImpl = async (_url, init) => {
+    assert.equal(init.headers.get('x-company-host'), 'approach.crm.serphawk.in');
+    assert.match(init.headers.get('x-company-signature'), /^[0-9a-f]{64}$/);
+    return new Response('{}');
+  };
+  assert.equal((await companyFetch(request, '/health')).status, 200);
+  request.headers.set('host', 'approach.serphawk.in');
+  mockFetchImpl = () => { throw new Error('Retired host reached backend'); };
+  assert.equal((await companyFetch(request, '/health')).status, 404);
 }
 
 // Test A: 302 redirect preserves exact Location and status

@@ -1156,22 +1156,22 @@ def on_startup():
         print("cases url/case_type columns already exist or error:", e)
 
 
-allowed_origins = [
-    "https://serphawk-crm-seo.vercel.app",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "https://web-production-6cd72.up.railway.app",
-    "https://web-production-80e20.up.railway.app",
-    "https://web-production-d6daf.up.railway.app",
-    "https://crm-seo.allytechcourses.com",
-    "https://crm-seo.serphawk.in",
-    "https://crm.serphawk.in",
-    "https://dapros-crm.serphawk.in",
-    "https://crm.dapros.serphawk.in",
-    "https://dapros.serphawk.in",
-    "https://crm-seo.allytechcourses.com",
-    "http://dapros.serphawk.in"
-]
+from modules.company_domains import browser_origin_pattern, legacy_hosts_enabled
+
+allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+if legacy_hosts_enabled():
+    allowed_origins += [
+        "https://serphawk-crm-seo.vercel.app",
+        "https://web-production-6cd72.up.railway.app",
+        "https://web-production-80e20.up.railway.app",
+        "https://web-production-d6daf.up.railway.app",
+        "https://crm-seo.allytechcourses.com",
+        "https://crm-seo.serphawk.in",
+        "https://dapros-crm.serphawk.in",
+        "https://crm.dapros.serphawk.in",
+        "https://dapros.serphawk.in",
+        "http://dapros.serphawk.in",
+    ]
 
 
 @app.exception_handler(Exception)
@@ -1187,7 +1187,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=r"https://([a-z0-9-]+\.)*serphawk\.in",
+    allow_origin_regex=browser_origin_pattern(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -3789,11 +3789,11 @@ def forgot_password(body: ForgotPasswordRequest, session: Session = Depends(get_
 
     # Generate + persist a token even for unknown emails so timing doesn't leak existence
     token = secrets.token_urlsafe(48)
-    from modules.company_domains import canonical_origin, request_company
+    from modules.company_domains import canonical_origin, platform_origin, request_company
     company = request_company.get()
     if user and company and user.tenant_id != company["tenant_id"]:
         user = None
-    frontend_base = canonical_origin(user.tenant_id) if user else os.getenv("FRONTEND_URL", "https://serphawk.in").rstrip("/")
+    frontend_base = canonical_origin(user.tenant_id) if user else platform_origin()
 
     if user:
         # Invalidate previous outstanding tokens for this user (single-use)
@@ -3971,28 +3971,33 @@ def auth_google(body: GoogleAuthRequest, session: Session = Depends(get_session)
 def _validated_frontend_origin(candidate: Optional[str], request: Request) -> str:
     """Validate return_origin so OAuth callbacks only redirect to trusted SERP Hawk / local origins."""
     from urllib.parse import urlparse
-    from modules.company_domains import base_domain
-    base = base_domain()
-    default_origin = os.getenv("FRONTEND_URL", f"https://{base}").rstrip("/")
+    from modules.company_domains import active_tenant_id, configured, platform_host, platform_origin, request_company, tenant_slug_for_host
+    from modules.runtime_env import is_deployment
+
+    company = request_company.get()
     for raw in (candidate, request.headers.get("origin"), request.headers.get("referer")):
         if not raw:
             continue
         try:
             parsed = urlparse(raw)
-        except Exception:
+            port = parsed.port
+        except ValueError:
             continue
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None:
             continue
         host = parsed.hostname.lower()
-        origin = f"{parsed.scheme}://{parsed.netloc}"
-        if host == base or host.endswith(f".{base}"):
-            return origin
-        if parsed.scheme == "http" and (host in ("localhost", "127.0.0.1") or host.endswith(".localhost")):
-            return origin
-    company_host = (request.headers.get("x-company-host") or "").strip().lower()
-    if company_host and (company_host == base or company_host.endswith(f".{base}")):
-        return f"https://{company_host}"
-    return default_origin
+        if parsed.scheme == "http" and not is_deployment() and (host in ("localhost", "127.0.0.1") or host.endswith(".localhost")):
+            return f"http://{parsed.netloc}"
+        if parsed.scheme != "https" or port not in (None, 443):
+            continue
+        if company and host != company["host"]:
+            continue
+        if platform_host(host) or (company and host == company["host"]):
+            return f"https://{host}"
+        slug = tenant_slug_for_host(host)
+        if slug and (not configured() or active_tenant_id(slug) is not None):
+            return f"https://{host}"
+    return f"https://{company['host']}" if company else platform_origin()
 
 
 def _google_oauth_callback_uri(request: Request, return_origin: str) -> str:
@@ -4015,7 +4020,7 @@ def _google_oauth_callback_uri(request: Request, return_origin: str) -> str:
 
 @app.get("/auth/google/sso")
 def google_sso_start(request: Request, return_origin: Optional[str] = None):
-    """Start redirect-based Google Sign-In via the central whitelisted callback (supports all *.serphawk.in subdomains)."""
+    """Start Google Sign-In via the central callback for CRM workspace hosts."""
     from urllib.parse import urlencode
     from modules.company_domains import request_company
     client_id, client_secret = _google_client_credentials()

@@ -435,7 +435,7 @@ export default function TermsOfServicePage() {
           <strong>Modifications to Terms:</strong> We may modify these General Terms of Service
           from time to time by posting the updated terms at{" "}
           <Link href="/terms" className="text-indigo-600 font-medium underline underline-offset-2">
-            https://serphawk.in/terms
+            https://crm.serphawk.in/terms
           </Link>{" "}
           with an updated effective date. For material changes affecting paid subscriptions, we
           will provide advance notice via email or an in-application banner. Continued use of the

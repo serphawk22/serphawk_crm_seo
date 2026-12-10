@@ -74,7 +74,7 @@ export default function PrivacyPolicyPage() {
       activeDoc="privacy"
       eyebrow="Privacy Policy"
       title="Privacy Policy"
-      subtitle="This Privacy Policy statement is made by SERP Hawk and applies to all websites, cloud CRM workspaces (including serphawk.in and organization subdomains), public storefronts, and integrated services operated by SERP Hawk."
+      subtitle="This Privacy Policy statement is made by SERP Hawk and applies to all websites, cloud CRM workspaces (including crm.serphawk.in and organization subdomains), public storefronts, and integrated services operated by SERP Hawk."
       effectiveDate="December 4, 2026"
       lastUpdated="December 4, 2026"
       commitments={commitments}

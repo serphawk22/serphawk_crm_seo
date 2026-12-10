@@ -11,13 +11,17 @@ function compile(path, resolve, globals = {}) {
   return module.exports;
 }
 
+const companyConfig = compile('src/lib/companyConfig.ts', name => { throw new Error(name); });
 const routes = compile('src/lib/authRoutes.ts', name => {
   assert.equal(name, '@/lib/companyConfig');
-  return { COMPANY_BASE_DOMAIN: 'serphawk.in' };
+  return companyConfig;
 });
 assert.equal(routes.isPublicPage('/showcase'), true);
 assert.equal(routes.isPublicPage('/leads'), false);
 assert.equal(routes.isPublicPage('/demo_showcase_missing'), false);
+assert.equal(routes.requiresRedirectGoogleSso('approach.crm.serphawk.in'), true);
+assert.equal(routes.requiresRedirectGoogleSso('crm.serphawk.in'), false);
+assert.equal(routes.requiresRedirectGoogleSso('other.approach.crm.serphawk.in'), false);
 
 const response = { success: false, ...routes.loginError({ code: 'wrong_company' }, 'Invalid credentials') };
 const state = [], effects = [], navigation = [], timers = [];
@@ -54,14 +58,14 @@ function find(node, predicate) {
 
 render(); effects.forEach(effect => effect());
 const login = render();
-assert.ok(find(login, node => node.props?.href === 'https://serphawk.in/signup'));
+assert.ok(find(login, node => node.props?.href === 'https://crm.serphawk.in/signup'));
 await find(login, node => node.type === 'form').props.onSubmit({ preventDefault() {} });
 const after = render();
 assert.match(JSON.stringify(after), /This account belongs to another workspace/);
 effects.forEach(effect => effect());
 assert.equal(navigation.length, 0, 'The notice appears before redirection');
 timers.shift()();
-assert.deepEqual(navigation, ['https://serphawk.in/login']);
+assert.deepEqual(navigation, ['https://crm.serphawk.in/login']);
 await google.onSuccess({ access_token: 'mock-token' });
 assert.match(JSON.stringify(render()), /This account belongs to another workspace/);
 console.log('Company login shows a notice and sends the user to the platform login.');

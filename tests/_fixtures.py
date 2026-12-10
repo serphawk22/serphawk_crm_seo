@@ -1,5 +1,6 @@
 """Shared fixture: three tenants (1 = owner, 2, 3), each with one Admin, one lead and one client."""
 import unittest
+from unittest import mock
 
 from sqlmodel import Session, select
 
@@ -9,6 +10,8 @@ from database import Tenant, User, Lead, ClientProfile
 
 class TenantIsolationBase(unittest.TestCase):
     def setUp(self):
+        # A worker thread sharing the in-memory SQLite connection can race fixture transactions.
+        self.enterContext(mock.patch("modules.auto_calling._enqueue"))
         S.reset_db()
         self.client = S.main_client(self)
         self.main = S.load_main()

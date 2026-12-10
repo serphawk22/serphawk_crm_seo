@@ -14,10 +14,45 @@ from database import TenantDomain
 
 request_company = ContextVar("request_company", default=None)
 RESERVED = set("www api app mail smtp imap admin superadmin support static assets cdn status autodiscover".split())
+PLATFORM_HOST = "crm.serphawk.in"
+PLATFORM_ORIGIN = f"https://{PLATFORM_HOST}"
+LEGACY_BASE = "serphawk.in"
+LEGACY_PLATFORM_HOSTS = {LEGACY_BASE, *(f"{label}.{LEGACY_BASE}" for label in ("www", "crm-seo", "app"))}
+TENANT_LABEL = r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
 
 
 def base_domain():
-    return "serphawk.in"
+    return PLATFORM_HOST
+
+
+def legacy_hosts_enabled():
+    return os.getenv("CRM_ALLOW_LEGACY_HOSTS") == "1"
+
+
+def platform_host(host):
+    return host == PLATFORM_HOST or (legacy_hosts_enabled() and host in LEGACY_PLATFORM_HOSTS)
+
+
+def tenant_slug_for_host(host):
+    domains = (PLATFORM_HOST, LEGACY_BASE) if legacy_hosts_enabled() else (PLATFORM_HOST,)
+    for domain in domains:
+        suffix = f".{domain}"
+        if host.endswith(suffix):
+            slug = host[:-len(suffix)]
+            if re.fullmatch(TENANT_LABEL, slug) and slug not in RESERVED:
+                return slug
+    return None
+
+
+def browser_origin_pattern():
+    hosts = rf"(?:{TENANT_LABEL}\.)?{re.escape(PLATFORM_HOST)}"
+    if legacy_hosts_enabled():
+        hosts += rf"|(?:{TENANT_LABEL}\.)?{re.escape(LEGACY_BASE)}"
+    return rf"https://(?:{hosts})"
+
+
+def platform_origin():
+    return (os.getenv("FRONTEND_URL") or PLATFORM_ORIGIN).rstrip("/")
 
 
 def configured():
@@ -26,7 +61,7 @@ def configured():
 
 
 def validate_slug(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", value) or value in RESERVED:
+    if not isinstance(value, str) or not re.fullmatch(TENANT_LABEL, value) or value in RESERVED:
         raise ValueError("Use 3–63 lowercase letters, digits or hyphens; this name may be reserved")
     return value
 
@@ -46,7 +81,14 @@ def canonical_origin(tenant_id):
                            .execution_options(skip_tenant=True)).first()
         if row and configured():
             return domain_info(row)["company_url"]
-    return os.getenv("FRONTEND_URL", "https://serphawk.in").rstrip("/")
+    return platform_origin()
+
+
+def active_tenant_id(slug):
+    with Session(database.engine) as session:
+        row = session.exec(select(TenantDomain).where(TenantDomain.slug == slug, TenantDomain.retired == False)
+                           .execution_options(skip_tenant=True)).first()
+        return row.tenant_id if row else None
 
 
 def signature(method, target, host, timestamp, body, ip=""):
@@ -103,32 +145,24 @@ async def resolve_request(request):
     if host != host.lower() or not re.fullmatch(r"[a-z0-9.-]+", host):
         raise HTTPException(403, "Invalid company host")
     body = await request.body()
-    target = request.scope.get("raw_path", request.url.path.encode()).decode("ascii") + ("?" + request.url.query if request.url.query else "")
+    # Some ASGI adapters include the query in raw_path despite exposing it separately.
+    raw_path = request.scope.get("raw_path", request.url.path.encode()).partition(b"?")[0]
+    target = raw_path.decode("ascii") + ("?" + request.url.query if request.url.query else "")
     if not (local_development and not sig):
         expected = signature(request.method, target, host, stamp, body, request.headers.get("x-company-ip", ""))
         if not hmac.compare_digest(expected, sig):
             raise HTTPException(403, "Invalid host signature")
-    if host == base_domain() or host in {f"{sub}.{base_domain()}" for sub in ("www", "crm", "crm-seo", "app")}:
+    if platform_host(host):
         return
-    suffix = "." + base_domain()
-    if not host.endswith(suffix):
-        raise HTTPException(404, "Company unavailable")
-    slug = host[:-len(suffix)]
-    try:
-        validate_slug(slug)
-    except ValueError:
+    slug = tenant_slug_for_host(host)
+    if not slug:
         raise HTTPException(404, "Company unavailable")
     if request.url.path in {"/register", "/signup"}:
         raise HTTPException(403, "Create new workspaces on the platform domain")
     # Keep blocking database work off the event loop. Its lookup transaction is
     # closed before a scoped business transaction can begin.
-    def lookup():
-        with Session(database.engine) as session:
-            row = session.exec(select(TenantDomain).where(TenantDomain.slug == slug, TenantDomain.retired == False)
-                               .execution_options(skip_tenant=True)).first()
-            return row.tenant_id if row else None
     from starlette.concurrency import run_in_threadpool
-    tid = await run_in_threadpool(lookup)
+    tid = await run_in_threadpool(active_tenant_id, slug)
     if tid is None:
         raise HTTPException(404, "Company unavailable")
     request_company.set({"tenant_id": tid, "host": host})

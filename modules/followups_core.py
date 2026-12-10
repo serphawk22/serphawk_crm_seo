@@ -67,7 +67,9 @@ def at_local_hour(d: date, east_offset_minutes: Optional[int] = None, hour: Opti
 
 
 def frontend_url() -> str:
-    return (os.getenv("FRONTEND_URL") or "https://crm-seo.allytechcourses.com").rstrip("/")
+    from modules.company_domains import platform_origin
+
+    return platform_origin()
 
 
 def record_path(lead_id: Optional[int], client_id: Optional[int], tab: str = "followups") -> str:

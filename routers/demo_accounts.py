@@ -65,7 +65,8 @@ def demo_signup(body: DemoSignupRequest, request: Request, session: Session = De
     from modules.company_domains import request_company
 
     if request_company.get():
-        raise HTTPException(403, detail="Create demo workspaces on serphawk.in.")
+        from modules.company_domains import PLATFORM_HOST
+        raise HTTPException(403, detail=f"Create demo workspaces on {PLATFORM_HOST}.")
 
     ratelimit.hit(f"demo-signup-ip:{ratelimit.client_ip(request)}", 10, 3600)
     name, email = body.name.strip(), body.email.strip()

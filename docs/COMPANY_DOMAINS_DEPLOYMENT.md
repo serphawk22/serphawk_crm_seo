@@ -1,5 +1,7 @@
 # Company subdomains and website leads: deployment checklist
 
+For the current production hostname change, use [CRM domain cutover](CRM_DOMAIN_CUTOVER.md). The setup below documents the original rollout under `serphawk.in`.
+
 This is an **incremental rollout onto the already deployed `serphawk_crm_seo` main application**, not a fresh installation. Reuse its existing Vercel project, Railway service, production database, users, tenant rows, module settings and email configuration. Do not create a second deployment or re-onboard existing clients. No production DNS, database, account or hosting settings were changed during implementation. Push remains a separate user-authorized action.
 
 ## What is additional to the live main deployment

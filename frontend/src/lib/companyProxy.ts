@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
-import { COMPANY_BASE_DOMAIN } from "@/lib/companyConfig";
+import { COMPANY_BASE_DOMAIN, crmHostKind, localCrmHost, requestHostname } from "@/lib/companyConfig";
 
 export async function companyFetch(request: NextRequest, target: string, body?: Buffer) {
   const backend = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
@@ -9,12 +9,10 @@ export async function companyFetch(request: NextRequest, target: string, body?: 
   if (!/^https?:$/.test(origin.protocol) || !target.startsWith("/") || target.startsWith("//")) throw new Error("Invalid backend configuration");
   const destination = new URL(target, origin.origin);
   if (destination.origin !== origin.origin || /[\\]/.test(target) || destination.pathname + destination.search !== target) throw new Error("Invalid proxy target");
-  const host = request.headers.get("host")?.split(":")[0].toLowerCase() || "";
-  const base = COMPANY_BASE_DOMAIN;
-  const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
-  const local = process.env.NODE_ENV !== "production" && isLocalHost;
-  if (!local && host !== base && !host.endsWith("." + base)) return new Response("Company unavailable", { status: 404 });
-  const signedHost = local ? (host.endsWith(".localhost") ? host.replace(/\.localhost$/, "." + base) : base) : host;
+  const host = requestHostname(request.headers.get("host"));
+  const local = process.env.NODE_ENV !== "production" && localCrmHost(host);
+  const signedHost = local ? (host.endsWith(".localhost") ? host.replace(/\.localhost$/, `.${COMPANY_BASE_DOMAIN}`) : COMPANY_BASE_DOMAIN) : host;
+  if (!crmHostKind(signedHost, process.env.CRM_ALLOW_LEGACY_HOSTS === "1")) return new Response("Company unavailable", { status: 404 });
   const secret = process.env.COMPANY_PROXY_SECRET;
   const stamp = String(Math.floor(Date.now() / 1000));
   // Vercel overwrites x-real-ip. No arbitrary browser forwarded-IP headers are propagated.

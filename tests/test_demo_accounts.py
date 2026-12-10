@@ -203,7 +203,7 @@ class Signup(DemoBase):
     def test_google_sso_redirect_and_single_use_handoff(self):
         self.signup(email="sso@demo.test")
         with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "our-cid", "GOOGLE_CLIENT_SECRET": "our-sec"}):
-            start = self.client.get("/auth/google/sso?return_origin=https://acme.serphawk.in", follow_redirects=False)
+            start = self.client.get("/auth/google/sso?return_origin=https://acme.crm.serphawk.in", follow_redirects=False)
             self.assertIn(start.status_code, (302, 307))
             loc = start.headers["location"]
             self.assertIn("accounts.google.com/o/oauth2/v2/auth", loc)
@@ -224,7 +224,7 @@ class Signup(DemoBase):
                 cb = self.client.get(f"/auth/google/callback?code=authcode&state={state}", follow_redirects=False)
             self.assertIn(cb.status_code, (302, 307))
             cb_loc = cb.headers["location"]
-            self.assertTrue(cb_loc.startswith("https://acme.serphawk.in/login?google_handoff="), cb_loc)
+            self.assertTrue(cb_loc.startswith("https://acme.crm.serphawk.in/login?google_handoff="), cb_loc)
             handoff = parse_qs(urlparse(cb_loc).query)["google_handoff"][0]
 
             ex = self.client.post("/auth/google/handoff", json={"handoff": handoff})
