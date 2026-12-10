@@ -146,6 +146,13 @@ class LeadCapture(TenantIsolationBase):
             session.commit()
         self.assertEqual(self.signed("GET", path, host=new_host).status_code, 404)
 
+    def test_legacy_platform_url_uses_the_new_crm_origin(self):
+        with mock.patch.dict(os.environ, {"FRONTEND_URL": "https://serphawk.in/"}):
+            self.assertEqual(domains.platform_origin(), "https://crm.serphawk.in")
+            self.assertEqual(domains.canonical_origin(2), "https://dapros.crm.serphawk.in")
+        with mock.patch.dict(os.environ, {"FRONTEND_URL": "http://localhost:3000"}):
+            self.assertEqual(domains.platform_origin(), "http://localhost:3000")
+
     def test_google_sso_uses_crm_callback_and_the_verified_company_origin(self):
         from urllib.parse import parse_qs, urlencode, urlparse
 

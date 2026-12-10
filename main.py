@@ -23712,8 +23712,9 @@ def send_supplier_credentials(supplier_id: int, session: Session = Depends(get_s
 
     s.login_password = None  # Never persist plaintext password
 
-    login_url = (os.environ.get("FRONTEND_URL")
-                 or "https://crm-seo.allytechcourses.com").rstrip("/") + "/login"
+    from modules.company_domains import canonical_origin
+
+    login_url = canonical_origin(s.tenant_id) + "/login"
     subject = "Your SERP Hawk Supplier Portal Login"
     html = f"""
     <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">

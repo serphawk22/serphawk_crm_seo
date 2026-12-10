@@ -26,7 +26,8 @@ def base_domain():
 
 
 def legacy_hosts_enabled():
-    return os.getenv("CRM_ALLOW_LEGACY_HOSTS") == "1"
+    # Retain existing tenant URLs until their nested hosts are verified in production.
+    return os.getenv("CRM_ALLOW_LEGACY_HOSTS", "1") == "1"
 
 
 def platform_host(host):
@@ -52,7 +53,10 @@ def browser_origin_pattern():
 
 
 def platform_origin():
-    return (os.getenv("FRONTEND_URL") or PLATFORM_ORIGIN).rstrip("/")
+    origin = (os.getenv("FRONTEND_URL") or PLATFORM_ORIGIN).strip().rstrip("/")
+    if origin in {f"https://{host}" for host in LEGACY_PLATFORM_HOSTS}:
+        return PLATFORM_ORIGIN
+    return origin
 
 
 def configured():
