@@ -48,7 +48,7 @@ class BotVerificationTests(unittest.TestCase):
 class LeadCapture(TenantIsolationBase):
     def setUp(self):
         super().setUp()
-        self.env = mock.patch.dict(os.environ, {"COMPANY_PROXY_SECRET": "test-only-company-secret", "CRM_ALLOW_LEGACY_HOSTS": "0"})
+        self.env = mock.patch.dict(os.environ, {"COMPANY_PROXY_SECRET": "test-only-company-secret"})
         self.env.start(); self.addCleanup(self.env.stop)
         def sign_apex(request):
             if request.headers.pop("x-test-unsigned", None) or "x-company-host" in request.headers:
@@ -136,9 +136,6 @@ class LeadCapture(TenantIsolationBase):
         self.assertEqual(self.signed("GET", path, host=new_host).json()["brand_name"], "dapros")
         for host in ("serphawk.in", legacy_host, "more." + new_host, "other.example", "unknown.crm.serphawk.in"):
             self.assertEqual(self.signed("GET", path, host=host).status_code, 404, host)
-        with mock.patch.dict(os.environ, {"CRM_ALLOW_LEGACY_HOSTS": "1"}):
-            self.assertEqual(self.signed("GET", path, host=legacy_host).json()["brand_name"], "dapros")
-            self.assertEqual(self.signed("GET", path, host="serphawk.in").json(), {"company": False})
         with Session(S.ENGINE) as session:
             row = session.exec(select(TenantDomain).where(TenantDomain.slug == "dapros").execution_options(skip_tenant=True)).one()
             row.retired = True

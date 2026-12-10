@@ -64,5 +64,5 @@ export function postAuthDestination(role?: string | null, isNewUser?: boolean) {
 export function requiresRedirectGoogleSso(hostname?: string | null) {
   if (!hostname) return false;
   const host = hostname.toLowerCase();
-  return crmHostKind(host, true) === "tenant" || host.endsWith(".localhost");
+  return crmHostKind(host) === "tenant" || host.endsWith(".localhost");
 }

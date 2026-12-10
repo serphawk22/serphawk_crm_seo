@@ -60,8 +60,8 @@ vm.runInNewContext(compiled, {
 const { companyFetch } = mod.exports;
 const { crmHostKind } = config.exports;
 assert.equal(crmHostKind('approach.crm.serphawk.in'), 'tenant');
-assert.equal(crmHostKind('approach.serphawk.in', true), 'tenant');
-assert.equal(crmHostKind('other.approach.crm.serphawk.in', true), null);
+assert.equal(crmHostKind('approach.serphawk.in'), null);
+assert.equal(crmHostKind('other.approach.crm.serphawk.in'), null);
 
 function makeRequest(targetPath = '/facilitator/api/v1/public/exports/tok-123') {
   return {

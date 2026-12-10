@@ -1156,22 +1156,9 @@ def on_startup():
         print("cases url/case_type columns already exist or error:", e)
 
 
-from modules.company_domains import browser_origin_pattern, legacy_hosts_enabled
+from modules.company_domains import browser_origin_pattern
 
 allowed_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
-if legacy_hosts_enabled():
-    allowed_origins += [
-        "https://serphawk-crm-seo.vercel.app",
-        "https://web-production-6cd72.up.railway.app",
-        "https://web-production-80e20.up.railway.app",
-        "https://web-production-d6daf.up.railway.app",
-        "https://crm-seo.allytechcourses.com",
-        "https://crm-seo.serphawk.in",
-        "https://dapros-crm.serphawk.in",
-        "https://crm.dapros.serphawk.in",
-        "https://dapros.serphawk.in",
-        "http://dapros.serphawk.in",
-    ]
 
 
 @app.exception_handler(Exception)

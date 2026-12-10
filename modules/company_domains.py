@@ -25,31 +25,21 @@ def base_domain():
     return PLATFORM_HOST
 
 
-def legacy_hosts_enabled():
-    # Retain existing tenant URLs until their nested hosts are verified in production.
-    return os.getenv("CRM_ALLOW_LEGACY_HOSTS", "1") == "1"
-
-
 def platform_host(host):
-    return host == PLATFORM_HOST or (legacy_hosts_enabled() and host in LEGACY_PLATFORM_HOSTS)
+    return host == PLATFORM_HOST
 
 
 def tenant_slug_for_host(host):
-    domains = (PLATFORM_HOST, LEGACY_BASE) if legacy_hosts_enabled() else (PLATFORM_HOST,)
-    for domain in domains:
-        suffix = f".{domain}"
-        if host.endswith(suffix):
-            slug = host[:-len(suffix)]
-            if re.fullmatch(TENANT_LABEL, slug) and slug not in RESERVED:
-                return slug
+    suffix = f".{PLATFORM_HOST}"
+    if host.endswith(suffix):
+        slug = host[:-len(suffix)]
+        if re.fullmatch(TENANT_LABEL, slug) and slug not in RESERVED:
+            return slug
     return None
 
 
 def browser_origin_pattern():
-    hosts = rf"(?:{TENANT_LABEL}\.)?{re.escape(PLATFORM_HOST)}"
-    if legacy_hosts_enabled():
-        hosts += rf"|(?:{TENANT_LABEL}\.)?{re.escape(LEGACY_BASE)}"
-    return rf"https://(?:{hosts})"
+    return rf"https://(?:{TENANT_LABEL}\.)?{re.escape(PLATFORM_HOST)}"
 
 
 def platform_origin():

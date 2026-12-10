@@ -12,7 +12,7 @@ export async function companyFetch(request: NextRequest, target: string, body?: 
   const host = requestHostname(request.headers.get("host"));
   const local = process.env.NODE_ENV !== "production" && localCrmHost(host);
   const signedHost = local ? (host.endsWith(".localhost") ? host.replace(/\.localhost$/, `.${COMPANY_BASE_DOMAIN}`) : COMPANY_BASE_DOMAIN) : host;
-  if (!crmHostKind(signedHost, process.env.CRM_ALLOW_LEGACY_HOSTS === "1")) return new Response("Company unavailable", { status: 404 });
+  if (!crmHostKind(signedHost)) return new Response("Company unavailable", { status: 404 });
   const secret = process.env.COMPANY_PROXY_SECRET;
   const stamp = String(Math.floor(Date.now() / 1000));
   // Vercel overwrites x-real-ip. No arbitrary browser forwarded-IP headers are propagated.
