@@ -6,7 +6,7 @@ from sqlmodel import Session, select
 
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
-from database import Lead, User
+from database import Lead, LeadSpace, User
 from modules import features, presets, tenant_settings
 
 
@@ -232,7 +232,13 @@ class LeadAdmissions(InstituteBase):
 
 
 class Intake(InstituteBase):
-    BODY = {"name": "Web Lead", "email": "web@x.test", "phone": "8888888888", "course": "Python 101"}
+    BODY = {
+        "name": "Web Lead",
+        "email": "web@x.test",
+        "phone": "8888888888",
+        "course": "Python 101",
+        "source_page": "https://scmhub.com/",
+    }
 
     def test_needs_the_tenants_key(self):
         self.make_course()
@@ -245,11 +251,48 @@ class Intake(InstituteBase):
 
     def test_valid_key_creates_a_lead_in_that_tenant_only(self):
         self.make_course()
+        with Session(S.ENGINE) as s:
+            default_space = LeadSpace(
+                tenant_id=2,
+                name="Main Leads Pipeline",
+                is_default=True,
+                sort_order=0,
+            )
+            s.add(default_space)
+            s.commit()
+            s.refresh(default_space)
+            default_space_id = default_space.id
         r = self.client.post("/leads/intake", json={**self.BODY, "tenant_id": 2}, headers={"X-API-Key": "alpha-intake-key"})
         self.assertEqual(r.status_code, 200, r.text[:300])
         with Session(S.ENGINE) as s:
             lead = s.exec(select(Lead).where(Lead.email == "web@x.test").execution_options(skip_tenant=True)).one()
             self.assertEqual(lead.tenant_id, 2)
+            self.assertEqual(lead.source, "Website")
+            self.assertEqual(lead.status, "New")
+            self.assertEqual(lead.space_id, default_space_id)
+            self.assertIsNone(lead.website)
+            self.assertEqual(lead.background_details["source_page"], self.BODY["source_page"])
+
+        second = self.client.post(
+            "/leads/intake",
+            json={
+                **self.BODY,
+                "name": "Second Web Lead",
+                "email": None,
+                "phone": None,
+                "tenant_id": 2,
+            },
+            headers={"X-API-Key": "alpha-intake-key"},
+        )
+        self.assertEqual(second.status_code, 200, second.text[:300])
+        self.assertEqual(second.json()["source_page"], self.BODY["source_page"])
+        with Session(S.ENGINE) as s:
+            lead = s.exec(
+                select(Lead)
+                .where(Lead.company_name == "Second Web Lead")
+                .execution_options(skip_tenant=True)
+            ).one()
+            self.assertEqual(lead.background_details["source_page"], self.BODY["source_page"])
 
     def test_closed_when_the_module_is_switched_off(self):
         with Session(S.ENGINE) as s:

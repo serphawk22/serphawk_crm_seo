@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
-from database import ClientProfile, FollowUp, Lead, Task, User, engine
+from database import ClientProfile, DEFAULT_SPACE_STAGES, FollowUp, Lead, LeadSpace, Task, User, engine
 from addons.institute.models import (
     Attendance, Batch, Course, Enrollment, InstituteResource, InstituteSession, Instructor, InstructorFeedback,
     LeadDemoSession, LeadFollowUp, LeadWalkIn, LeadWebinar, PaymentRecord, Student, StudentNote, StudentSessionProgress,
@@ -282,6 +282,23 @@ def intake_website_lead(
         else:
             matched_industry = course_name
 
+    lead_space = session.exec(
+        select(LeadSpace)
+        .where(LeadSpace.tenant_id == target_tenant_id)
+        .order_by(LeadSpace.is_default.desc(), LeadSpace.sort_order, LeadSpace.id)
+    ).first()
+    if not lead_space:
+        lead_space = LeadSpace(
+            tenant_id=target_tenant_id,
+            name="Default Pipeline",
+            description="Default sales pipeline space",
+            is_default=True,
+            sort_order=0,
+            stages=list(DEFAULT_SPACE_STAGES),
+        )
+        session.add(lead_space)
+        session.flush()
+
     # Build human-readable notes detailing the source page and form
     note_lines = []
     if body.form_name:
@@ -309,15 +326,13 @@ def intake_website_lead(
     if referrer and "source_page" not in bg_details:
         bg_details["referrer"] = referrer
 
-    lead_website = (body.source_page or "").strip() or (referrer or None)
-
     lead = Lead(
         company_name=body.name.strip(),
         email=(body.email or "").strip() or None,
         phone=(body.phone or "").strip() or None,
         source="Website",
-        website=lead_website,
         status="New",
+        space_id=lead_space.id,
         course_interest_id=matched_course_id,
         industry=matched_industry,
         notes=combined_notes,
@@ -363,7 +378,7 @@ def intake_website_lead(
         "lead_id": lead.id,
         "name": lead.company_name,
         "source": lead.source,
-        "source_page": lead.website,
+        "source_page": body.source_page,
         "course_interest_id": lead.course_interest_id,
         "assigned_to": lead.owner_id,
         "message": "Lead received and assigned successfully"
