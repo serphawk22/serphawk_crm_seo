@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from "react";
 import {
-  Upload, X, Loader2, FileText, FileImage, File, Trash2, Download, Plus
+  Upload, X, Loader2, FileText, FileImage, File, Trash2, Plus
 } from "lucide-react";
 import { API_BASE_URL } from "@/config";
+import ClientFileDownload from "@/components/ClientFileDownload";
 import { useRole } from "@/context/RoleContext";
 import PageGuide from '@/components/PageGuide';
 import { useLanguage } from "@/context/LanguageContext";
@@ -13,6 +14,7 @@ interface ClientFile {
   id: number;
   filename: string;
   file_url: string;
+  download_url?: string;
   file_size?: number;
   mime_type?: string;
   description?: string;
@@ -174,10 +176,8 @@ export default function MyFilesPage() {
                 </div>
               </div>
               <div className="flex gap-2 shrink-0">
-                <a href={f.file_url.startsWith("/static") ? `${API_BASE_URL}${f.file_url}` : f.file_url} target="_blank" rel="noopener noreferrer"
-                  className="p-2 text-gray-500 dark:text-zinc-400 hover:text-blue-600 rounded-xl hover:bg-blue-50 transition-all" title={t("my_files.add_file")}>
-                  <Download className="w-4 h-4" />
-                </a>
+                <ClientFileDownload downloadPath={f.download_url} href={f.file_url.startsWith("/static") ? API_BASE_URL + f.file_url : f.file_url}
+                  filename={f.filename} className="p-2 text-gray-500 dark:text-zinc-400 hover:text-blue-600 rounded-xl hover:bg-blue-50 transition-all" />
                 <button onClick={() => deleteFile(f.id)}
                   className="p-2 text-gray-400 hover:text-red-500 rounded-xl hover:bg-red-50 transition-all opacity-0 group-hover:opacity-100">
                   <Trash2 className="w-4 h-4" />

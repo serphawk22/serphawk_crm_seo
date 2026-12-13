@@ -12083,8 +12083,26 @@ def delete_proposal(proposal_id: int, session: Session = Depends(get_session)):
 # ─────────────────────────────────────────────────────────────────────────────
 # Client File Uploads
 # ─────────────────────────────────────────────────────────────────────────────
+def _client_file_viewer(request: Request, session: Session, client_id: int):
+    if not request.headers.get("Authorization", "").lower().startswith("bearer "):
+        raise HTTPException(401, "A signed session is required")
+    viewer = _require_roles(session, {"Admin", "Demo", "SalesManager", "Client", "Intern", "ProjectMember"})
+    client = session.get(ClientProfile, client_id)
+    role = _normalize_role(viewer.role)
+    if not client or not viewer.tenant_id or client.tenant_id != viewer.tenant_id or (
+        role == "Client" and client.userId != viewer.id
+    ) or (role in {"Intern", "ProjectMember"} and viewer.id not in (
+        client.assignedEmployeeId, client.created_by, client.userId,
+    )):
+        raise HTTPException(404, "Client not found")
+    return client.tenant_id
+
+
 @app.get("/clients/{client_id}/files")
-def list_client_files(client_id: int, session: Session = Depends(get_session)):
+def list_client_files(client_id: int, request: Request, session: Session = Depends(get_session)):
+    from modules.private_client_files import managed_name
+
+    tenant_id = _client_file_viewer(request, session, client_id)
     files = session.exec(
         select(ClientFileUpload)
         .where(ClientFileUpload.client_id == client_id)
@@ -12096,6 +12114,8 @@ def list_client_files(client_id: int, session: Session = Depends(get_session)):
                 "id": f.id,
                 "filename": f.filename,
                 "file_url": f.file_url,
+                "download_url": (f"/clients/{client_id}/files/{f.id}/content"
+                                 if f.tenant_id == tenant_id and managed_name(f.file_url) else None),
                 "file_size": f.file_size,
                 "mime_type": f.mime_type,
                 "description": f.description,
@@ -12105,6 +12125,31 @@ def list_client_files(client_id: int, session: Session = Depends(get_session)):
             for f in files
         ]
     }
+
+
+@app.get("/clients/{client_id}/files/{file_id}/content")
+def download_private_client_file(client_id: int, file_id: int, request: Request,
+                                 session: Session = Depends(get_session)):
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+    from modules.private_client_files import managed_name, read_document
+
+    tenant_id = _client_file_viewer(request, session, client_id)
+    record = session.exec(select(ClientFileUpload).where(
+        ClientFileUpload.id == file_id, ClientFileUpload.client_id == client_id, ClientFileUpload.tenant_id == tenant_id,
+    )).first()
+    name = managed_name(record.file_url) if record else None
+    if not name:
+        raise HTTPException(404, "File not found")
+    filename, size = record.filename, record.file_size
+    session.rollback()  # Release the SQL connection before waiting on storage.
+    contents = read_document(tenant_id, client_id, name, size)
+    return Response(contents, media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @app.post("/upload-file")

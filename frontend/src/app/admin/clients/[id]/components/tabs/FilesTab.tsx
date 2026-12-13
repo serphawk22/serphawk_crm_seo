@@ -2,8 +2,9 @@
 
 import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Upload, FileText, FileImage, Film, Archive, File, Download, Trash2, Plus } from 'lucide-react';
+import { Upload, FileText, FileImage, Film, Archive, File } from 'lucide-react';
 import { API_BASE_URL } from '@/config';
+import ClientFileDownload from '@/components/ClientFileDownload';
 import { useLanguage } from '@/context/LanguageContext';
 
 interface FilesTabProps {
@@ -173,14 +174,9 @@ export default function FilesTab({ clientId, files, onRefresh }: FilesTabProps) 
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     {(file.file_url || file.fileUrl) && (
-                      <a
-                        href={file.file_url || file.fileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:bg-zinc-800 dark:hover:bg-slate-800 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                      >
-                        <Download size={14} />
-                      </a>
+                      <ClientFileDownload downloadPath={file.download_url} href={file.file_url || file.fileUrl}
+                        filename={file.filename || file.fileName}
+                        className="p-1.5 rounded-lg hover:bg-slate-100 dark:bg-zinc-800 dark:hover:bg-slate-800 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors" />
                     )}
                   </div>
                 </motion.div>
