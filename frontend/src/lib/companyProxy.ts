@@ -2,6 +2,20 @@ import "server-only";
 import { createHash, createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { COMPANY_BASE_DOMAIN, crmHostKind, localCrmHost, requestHostname } from "@/lib/companyConfig";
+import { fetchGcpEdge } from "../../server/gcp-fallback.mjs";
+
+export async function gcpFallbackFetch(request: NextRequest, target: string, body: Buffer, provider = false) {
+  const host = requestHostname(request.headers.get("host"));
+  if (!crmHostKind(host)) return new Response("Company unavailable", { status: 404 });
+  const address = process.env.CRM_GCP_EDGE_IP;
+  if (!address) return new Response("GCP route unavailable", { status: 503 });
+  try {
+    return await fetchGcpEdge(request, address, host, target, body, provider);
+  } catch (err) {
+    console.error("[GCP Fallback Proxy]", err instanceof Error ? err.name : "UnknownError");
+    return new Response("GCP route temporarily unavailable", { status: 503 });
+  }
+}
 
 export async function companyFetch(request: NextRequest, target: string, body?: Buffer) {
   const backend = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
