@@ -82,6 +82,12 @@ class RailwayPrivateFilesTests(TenantIsolationBase):
                 self.assertEqual(self.client.get(self.download_path, headers=headers).status_code, code)
         self.bucket.assert_not_called()
 
+    def test_legacy_listing_keeps_legacy_links_without_disclosing_new_files(self):
+        response = self.client.get(self.list_path, headers=self.as_tenant(2))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["id"] for row in response.json()["files"]], [self.legacy_id])
+        self.bucket.assert_not_called()
+
     def test_missing_object_and_provider_failures_do_not_expose_storage_details(self):
         self.blob.reload.side_effect = NotFound("internal object name")
         self.assertEqual(self.client.get(self.download_path, headers=self.portal).status_code, 404)

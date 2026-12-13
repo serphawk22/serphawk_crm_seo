@@ -12102,12 +12102,18 @@ def _client_file_viewer(request: Request, session: Session, client_id: int):
 def list_client_files(client_id: int, request: Request, session: Session = Depends(get_session)):
     from modules.private_client_files import managed_name
 
-    tenant_id = _client_file_viewer(request, session, client_id)
     files = session.exec(
         select(ClientFileUpload)
         .where(ClientFileUpload.client_id == client_id)
         .order_by(ClientFileUpload.created_at.desc())
     ).all()
+    download_tenant = None
+    if any(managed_name(record.file_url) for record in files):
+        try:
+            download_tenant = _client_file_viewer(request, session, client_id)
+        except HTTPException as error:
+            if error.status_code not in (401, 403, 404):
+                raise
     return {
         "files": [
             {
@@ -12115,14 +12121,14 @@ def list_client_files(client_id: int, request: Request, session: Session = Depen
                 "filename": f.filename,
                 "file_url": f.file_url,
                 "download_url": (f"/clients/{client_id}/files/{f.id}/content"
-                                 if f.tenant_id == tenant_id and managed_name(f.file_url) else None),
+                                 if managed_name(f.file_url) else None),
                 "file_size": f.file_size,
                 "mime_type": f.mime_type,
                 "description": f.description,
                 "uploaded_by": f.uploaded_by,
                 "created_at": f.created_at.isoformat(),
             }
-            for f in files
+            for f in files if not managed_name(f.file_url) or (download_tenant and f.tenant_id == download_tenant)
         ]
     }
 
