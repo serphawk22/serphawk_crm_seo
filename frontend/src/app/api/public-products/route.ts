@@ -1,16 +1,6 @@
-import { NextResponse } from 'next/server';
-import { API_BASE_URL } from '@/config';
+import type { NextRequest } from 'next/server';
+import { companyFetch } from '@/lib/companyProxy';
 
-export async function GET() {
-  try {
-    const res = await fetch(`${API_BASE_URL}/products`, { cache: 'no-store' });
-    if (!res.ok) {
-      throw new Error(`Backend returned ${res.status}`);
-    }
-    const data = await res.json();
-    return NextResponse.json(data);
-  } catch (error: any) {
-    console.error('Error fetching public products:', error);
-    return NextResponse.json({ error: 'Failed to fetch products', details: error.message }, { status: 500 });
-  }
+export async function GET(request: NextRequest) {
+  return companyFetch(request, '/products');
 }
