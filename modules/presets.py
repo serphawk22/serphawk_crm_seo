@@ -165,7 +165,7 @@ def apply_preset(session: Session, tenant_id: int, name: str, settings_override:
         if key.startswith("dashboard_"):
             return "dashboard" in preset["features"]
         # New automation is opt-in even on the voice preset; an admin turns it on per client.
-        if key == "auto_call_new_leads":
+        if key in ("auto_call_new_leads", "ai_student_counsellor", "ai_call_report_share"):
             return False
         return key in preset["features"]
     applied = features.set_features(session, tenant_id, {k: included(k) for k in features.FEATURES}, commit=commit)
