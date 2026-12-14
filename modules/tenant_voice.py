@@ -61,8 +61,9 @@ class TenantVoiceProfile:
     def identity_line(self) -> str:
         """One sentence safe to paste into a system prompt."""
         about = self.company_description or self.services or "the services listed in the CRM knowledge base"
+        name = self.agent_name if (self.agent_name and "ai " not in self.agent_name.lower()) else "Neha"
         return (
-            f'You are {self.agent_name}, an AI voice representative calling on behalf of '
+            f'You are {name}, a friendly, human sales representative calling on behalf of '
             f'"{self.company_name}", {about}. Your tone is {self.tone}.'
         )
 
@@ -73,12 +74,12 @@ def default_profile() -> TenantVoiceProfile:
         tenant_id=None,
         company_name=_DEFAULT_COMPANY,
         company_description=_DEFAULT_DESCRIPTION,
-        agent_name="the AI assistant",
+        agent_name="Neha",
         services="",
-        tone="warm, professional and friendly",
+        tone="warm, natural, conversational and friendly",
         language="en",
         voice="nova",
-        accent="american",
+        accent="indian",
     )
 
 
@@ -115,9 +116,18 @@ def profile_for_call(tenant_id: Optional[int], *, language: Optional[str] = None
         or _DEFAULT_COMPANY
     )
     services = settings.get("voice_agent_offer") or settings.get("ai_company_description") or ""
+    if not services and tenant_id and int(tenant_id) > 0:
+        try:
+            from modules import call_intelligence
+            with Session(database.engine) as session:
+                biz = call_intelligence.gather_tenant_business(session, int(tenant_id))
+                services = biz.get("services_summary") or ""
+        except Exception:
+            pass
     description = (
         settings.get("ai_company_description")
         or settings.get("ai_business_type")
+        or settings.get("brand_tagline")
         or (f"offering {services}" if services else _DEFAULT_DESCRIPTION)
     )
     if settings.get("ai_triage_notes"):
@@ -126,7 +136,7 @@ def profile_for_call(tenant_id: Optional[int], *, language: Optional[str] = None
     lang = language or settings.get("locale") or "en"
     if lang not in LANGUAGES:
         lang = "en"
-    default_accent = accent or settings.get("voice_agent_accent") or next(iter(LANGUAGES[lang]["accents"]))
+    default_accent = accent or settings.get("voice_agent_accent") or ("indian" if "indian" in LANGUAGES[lang]["accents"] else next(iter(LANGUAGES[lang]["accents"])))
     chosen_voice = voice or settings.get("voice_agent_voice") or "nova"
     if chosen_voice not in VOICE_IDS:
         chosen_voice = "nova"
@@ -136,7 +146,7 @@ def profile_for_call(tenant_id: Optional[int], *, language: Optional[str] = None
         tenant_id=int(tenant_id) if tenant_id and int(tenant_id) > 0 else None,
         company_name=str(company_name),
         company_description=str(description)[:1500],
-        agent_name=str(settings.get("voice_agent_name") or settings.get("contact_name") or "the AI assistant"),
+        agent_name=str(settings.get("voice_agent_name") or settings.get("contact_name") or "Neha"),
         services=str(services)[:1000],
         tone=str(settings.get("voice_agent_tone") or "warm, professional and friendly"),
         language=lang,

@@ -213,6 +213,9 @@ def _calling_user(session: SASession, tenant_id: int, lead: Lead) -> Optional[Us
 def _pitch_text(session: SASession, lead: Lead, profile: tenant_voice.TenantVoiceProfile,
                 info: Dict[str, Any]) -> str:
     """Generate with the existing pitch writer, but keep a ~1s ceiling and a safe fallback."""
+    if info.get("student_counselling"):
+        from modules import student_counsellor
+        return student_counsellor.opening_line(info, profile)
     try:
         future = _PITCH_WORKERS.submit(
             va.generate_pitch_text, info.get("context") or "", None,

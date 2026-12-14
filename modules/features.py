@@ -78,6 +78,18 @@ _FEATURES: List[Feature] = [
     _f("auto_call_new_leads", "Automatic calling on new leads", "Work",
        "Dial a new lead with the AI voice agent shortly after it is created. Only applies when Calls is on.",
        default_on=False, parent_key="calls"),
+    # AI admission counsellor: new-lead calls qualify the student (interest, background, goals),
+    # discuss the tenant's course catalog and answer questions. Superadmin switch per client.
+    _f("ai_student_counsellor", "AI admission counsellor calls", "Work",
+       "AI calls ask the student about their course interest and background, explain the courses and "
+       "answer their questions. Only applies when Calls is on.",
+       default_on=False, parent_key="calls"),
+    # After every AI call, share the summary, transcript, recording and follow-up with the
+    # lead's assigned team member and the tenant admins (email + in-app notification).
+    _f("ai_call_report_share", "Share AI call reports with assignee & admins", "Work",
+       "Email and notify the assigned team member and admins with the call summary, transcript, "
+       "recording and follow-up after every AI call. Only applies when Calls is on.",
+       default_on=False, parent_key="calls"),
     _f("teams", "Team Directory", "Teams"),
     _f("leaderboard", "Leaderboard", "Teams", path_prefixes=("/leaderboard",)),
     # Communication / AI agents

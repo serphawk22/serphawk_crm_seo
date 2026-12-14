@@ -12,7 +12,7 @@ from typing import List, NamedTuple, Optional
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, WebSocket
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import update
@@ -25,7 +25,7 @@ from database import (
 )
 from modules.api_tracker import current_salesperson_id
 from modules import voice_agent as va
-from modules import lead_calls, tenant_voice, voice_call_session as vcs
+from modules import lead_calls, realtime_voice, tenant_voice, voice_call_session as vcs
 from modules.tts_service import (
     synthesize, delete_audio, tts_options, twilio_language, language_label, resolve_voice_locale, AUDIO_DIR,
     synthesize_cached, cached_audio, prewarm_cached, CALL_TTS_MODEL, CALL_TTS_TIMEOUT, FILLER_PHRASES,
@@ -198,87 +198,18 @@ def _update_context(call: AICall, **values) -> dict:
 
 
 def _entity_info(session: Session, etype: Optional[str], eid: Optional[int],
-                 tenant_id: Optional[int] = None) -> dict:
-    # Structured company/industry/audience fields are substituted into the pitch; `context`
-    # remains the readable CRM block shown to the model and to support tooling.
-    info = {"name": None, "company": None, "industry": None, "website": None, "notes": None,
-            "phone": None, "email": None, "context": "No CRM record linked."}
-    if not etype or not eid:
-        return info
-
-    def owned(record) -> bool:
-        return bool(record) and (tenant_id is None or getattr(record, "tenant_id", None) == tenant_id)
-
-    if etype == "client":
-        cp = session.get(ClientProfile, eid)
-        if owned(cp):
-            kws = ", ".join(cp.targetKeywords or [])
-            name = cp.companyName or cp.projectName
-            industry = getattr(cp, "industry", None)
-            info.update(
-                name=name, company=name, industry=industry, website=cp.websiteUrl,
-                notes=cp.services_offered, phone=cp.phone,
-                email=cp.user.email if getattr(cp, "user", None) else None,
-                context="\n".join(filter(None, [
-                    f"Company: {name}",
-                    f"Contact person: {getattr(cp, 'contact_person', None)}" if getattr(cp, "contact_person", None) else None,
-                    f"Website: {cp.websiteUrl}" if cp.websiteUrl else None,
-                    f"Industry: {industry}" if industry else None,
-                    f"Services they offer/need: {cp.services_offered}" if cp.services_offered else None,
-                    f"Target keywords: {kws}" if kws else None,
-                    f"Existing client status: {cp.status}",
-                ])))
-    elif etype == "lead":
-        ld = session.get(Lead, eid)
-        if owned(ld):
-            info.update(name=ld.company_name, company=ld.company_name, industry=ld.industry,
-                        website=ld.website, notes=ld.notes, phone=ld.phone, email=ld.email, context="\n".join(filter(None, [
-                f"Company: {ld.company_name}",
-                f"Website: {ld.website}" if ld.website else None,
-                f"Industry: {ld.industry}" if ld.industry else None,
-                f"Lead status: {ld.status}",
-                f"Notes: {(ld.notes or '')[:1500]}" if ld.notes else None,
-            ])))
-    elif etype == "contact":
-        ct = session.get(Contact, eid)
-        if owned(ct):
-            name = ct.full_name or " ".join(filter(None, [ct.first_name, ct.last_name]))
-            company, industry = None, None
-            if ct.lead_id:
-                ld = session.get(Lead, ct.lead_id)
-                company = ld.company_name if ld else None
-                industry = ld.industry if ld else None
-            elif ct.client_id:
-                cp = session.get(ClientProfile, ct.client_id)
-                company = (cp.companyName or cp.projectName) if cp else None
-                industry = getattr(cp, "industry", None) if cp else None
-            info.update(name=name, company=company, industry=industry, notes=ct.notes,
-                        phone=ct.mobile_number or ct.alternate_number, email=ct.email,
-                        context="\n".join(filter(None, [
-                            f"Person: {name}",
-                            f"Role: {ct.designation}" if ct.designation else None,
-                            f"Company: {company}" if company else None,
-                            f"Industry: {industry}" if industry else None,
-                            f"Notes: {(ct.notes or '')[:1500]}" if ct.notes else None,
-                        ])))
-    return info
+                 tenant_id: Optional[int] = None, *, to_number: Optional[str] = None) -> dict:
+    """Assemble full 360° CRM, business research, website, and interaction dossier for the prospect."""
+    from modules import call_intelligence
+    return call_intelligence.build_entity_dossier(
+        session, etype, eid, tenant_id=tenant_id, to_number=to_number,
+    )
 
 
 def _knowledge_items(session: Session, tenant_id: Optional[int] = None) -> List[dict]:
-    """Knowledge for one tenant only — never leak another client's KB into a call."""
-    def scoped(stmt):
-        return stmt.where(getattr(stmt.column_descriptions[0]["entity"], "tenant_id") == tenant_id) if tenant_id else stmt
-
-    items = [{"id": f"kb{k.id}", "kind": k.kind, "title": k.title, "answer": k.answer, "tags": k.tags or []}
-             for k in session.exec(scoped(select(CallKnowledge).where(CallKnowledge.is_active == True))).all()]  # noqa: E712
-    for p in session.exec(scoped(select(Product).where(Product.is_active == True)).limit(40)).all():  # noqa: E712
-        price = f" Price: {p.unit_price} {p.currency}." if p.unit_price else ""
-        items.append({"id": f"product{p.id}", "kind": "product", "title": p.name,
-                      "answer": f"{(p.description or '')[:600]}{price}", "tags": [p.category or ""]})
-    for s in session.exec(scoped(select(Solution).where(Solution.is_published == True)).limit(40)).all():  # noqa: E712
-        items.append({"id": f"solution{s.id}", "kind": "faq", "title": s.title,
-                      "answer": (s.content or "")[:600], "tags": s.tags or []})
-    return items
+    """Full business knowledge for one tenant (KB, Products, Marketplace Services, Courses/Batches, Website & Overview)."""
+    from modules import call_intelligence
+    return call_intelligence.gather_tenant_business(session, tenant_id)["knowledge_items"]
 
 
 def _pitch_dict(p: VoicePitch) -> dict:
@@ -1002,7 +933,7 @@ def _require_twilio() -> dict:
 
 def _resolve_number(session: Session, etype: Optional[str], eid: Optional[int], to_number: Optional[str],
                     tenant_id: Optional[int] = None):
-    info = _entity_info(session, etype, eid, tenant_id)
+    info = _entity_info(session, etype, eid, tenant_id, to_number=to_number)
     raw = (to_number or info["phone"] or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="No phone number for this prospect. Enter one with the country code, e.g. +919876543210")
@@ -1011,35 +942,62 @@ def _resolve_number(session: Session, etype: Optional[str], eid: Optional[int], 
         raise HTTPException(status_code=400, detail=(
             f"'{raw}' is missing the country code. Enter it like +91{re.sub(r'[^0-9]', '', raw).lstrip('0')} "
             "(+91 India, +1 US/Canada, +44 UK)."))
+    if info.get("context") == "No CRM record linked.":
+        info = _entity_info(session, etype, eid, tenant_id, to_number=number)
     return info, number
 
 
 def _dial(session: Session, user: User, pitch: VoicePitch, etype: Optional[str], eid: Optional[int],
           info: dict, to_number: str, agent_phone: Optional[str],
           profile: Optional[dict] = None, *, ready: Optional[dict] = None) -> AICall:
+    from modules import call_intelligence
+
     ready = ready or _require_twilio()
     demo_restricted = _check_call_limit(session, user)
     context = {"stage": "pitch", "doubts": [], "objections": [], "silence_count": 0}
+    tenant_id = getattr(user, "tenant_id", None)
+    # Attach the call to its lead now (explicit id, contact/client link or dialed number)
+    # so the transcript can never end up as an orphan call.
+    lead = lead_calls.resolve_lead(
+        session, entity_type=etype, entity_id=eid, to_number=to_number,
+        tenant_id=tenant_id,
+    )
+    if lead and (not info or info.get("context") == "No CRM record linked."):
+        info = _entity_info(session, "lead", lead.id, tenant_id, to_number=to_number)
+
+    # Preload full tenant business intelligence (KB, products, marketplace services, courses/batches, website)
+    # ONCE before dialing so live turns run purely from in-memory context with zero repeated DB reads.
+    tenant_biz = call_intelligence.gather_tenant_business(session, tenant_id)
+    knowledge_items = tenant_biz["knowledge_items"]
+
     # Every live webhook reuses this exact tenant identity for the rest of the call.
-    context["voice_profile"] = profile or tenant_voice.profile_for_call(
-        getattr(user, "tenant_id", None), language=pitch.language, voice=pitch.voice, accent=pitch.accent
-    ).to_dict()
+    vp_dict = dict(profile or tenant_voice.profile_for_call(
+        tenant_id, language=pitch.language, voice=pitch.voice, accent=pitch.accent
+    ).to_dict())
+    if (not vp_dict.get("company_description") or "knowledge base" in vp_dict.get("company_description", "").lower()) and tenant_biz.get("services_summary"):
+        vp_dict["company_description"] = tenant_biz["services_summary"]
+    if not vp_dict.get("services") and tenant_biz.get("services_summary"):
+        vp_dict["services"] = tenant_biz["services_summary"]
+    context["voice_profile"] = vp_dict
+
+    # Store structured prospect metadata so the live AI greets people vs. businesses accurately.
+    context["prospect_meta"] = {
+        "person_name": info.get("person_name"),
+        "business_name": info.get("business_name"),
+        "contact_role": info.get("contact_role"),
+        "industry": info.get("industry"),
+        "website": info.get("website"),
+        "is_inbound_enquiry": bool(info.get("is_inbound_enquiry")),
+        "has_prior_history": bool(info.get("has_prior_history")),
+        "student_counselling": bool(info.get("student_counselling")),
+    }
+
     # The pre-flight check (_require_twilio) just verified that this base really serves the
     # app's voice-agent routes. Store it on the call so every webhook and audio URL of THIS
     # call keeps pointing at that same working server.
     context["public_base"] = va.public_base()
     if pitch.language and pitch.language != "en":
         context["phrases"] = va.translate_phrases(PHRASES, language_label(pitch.language))
-    # Attach the call to its lead now (explicit id, contact/client link or dialed number)
-    # so the transcript can never end up as an orphan call.
-    tenant_id = getattr(user, "tenant_id", None)
-    lead = lead_calls.resolve_lead(
-        session, entity_type=etype, entity_id=eid, to_number=to_number,
-        tenant_id=tenant_id,
-    )
-    # Preload tenant knowledge base, products, and solutions ONCE before dialing so live turns
-    # run purely from in-memory context with zero repeated DB reads.
-    knowledge_items = _knowledge_items(session, tenant_id)
     call = AICall(
         pitch_id=pitch.id, entity_type=etype, entity_id=eid, entity_name=info["name"] or pitch.entity_name,
         lead_id=lead.id if lead else None,
@@ -1762,7 +1720,7 @@ def _ensure_live_context(call_id: int, request: Request, form: dict) -> vcs.Live
                 raise HTTPException(status_code=403, detail="Invalid Twilio signature")
         _set_tenant(call.tenant_id)
         pitch = session.get(VoicePitch, call.pitch_id) if call.pitch_id else None
-        info = _entity_info(session, call.entity_type, call.entity_id, call.tenant_id)
+        info = _entity_info(session, call.entity_type, call.entity_id, call.tenant_id, to_number=call.to_number)
         knowledge_items = _knowledge_items(session, call.tenant_id)
         from modules import demo_usage
         demo_restricted = (
@@ -1824,6 +1782,20 @@ def _twilio_answer_sync(call_id: int, request: Request, form: dict, start: float
         vcs.persistence.enqueue(call_id)
         step("returning voice-clip hangup TwiML")
         return _xml(va.twiml_say_hangup(audio or _cached_filler_url_ctx(ctx), None, lang))
+
+    if realtime_voice.REALTIME_ENABLED:
+        from modules import vapi_voice
+        if vapi_voice.is_enabled():
+            try:
+                direct_twiml = vapi_voice.create_direct_twilio_twiml(ctx)
+                if direct_twiml:
+                    step("returning direct zero-hop Vapi <Connect><Stream> TwiML")
+                    return _xml(direct_twiml)
+            except Exception as vapi_err:
+                step(f"direct Vapi TwiML failed ({vapi_err}); falling back to server stream")
+        # Live speech-to-speech fallback via server WebSocket bridge.
+        step("returning realtime <Connect><Stream> TwiML")
+        return _xml(realtime_voice.stream_twiml(ctx))
 
     ctx.append_turn("ai", pitch_text, kind="pitch")
     ctx.mark_ai_speaking(pitch_text, va.estimate_speech_seconds(pitch_text))
@@ -1916,6 +1888,68 @@ def _answer_safe_fallback(call_id: int, request: Request, text: Optional[str] = 
     except Exception:
         return Response(content='<?xml version="1.0" encoding="UTF-8"?><Response><Gather/></Response>',
                         media_type="application/xml")
+
+
+def _realtime_ctx_loader(call_id: int, token: Optional[str]) -> Optional[vcs.LiveCallContext]:
+    """Validated live context for the realtime stream (hydrated from Postgres after a restart)."""
+    if not token:
+        return None
+    ctx = vcs.store.get_validated(call_id, token)
+    if ctx is not None:
+        _set_tenant(ctx.tenant_id)
+        return ctx
+    with Session(engine) as session:
+        call = session.exec(select(AICall).where(AICall.id == call_id)
+                            .execution_options(skip_tenant=True)).first()
+        if not call or token != call.webhook_token:
+            return None
+        _set_tenant(call.tenant_id)
+        pitch = session.get(VoicePitch, call.pitch_id) if call.pitch_id else None
+        info = _entity_info(session, call.entity_type, call.entity_id, call.tenant_id, to_number=call.to_number)
+        ctx = vcs.build_context_from_call(
+            call,
+            pitch_text=pitch.pitch_text if pitch else "",
+            pitch_audio_url=pitch.audio_url if pitch else None,
+            entity_context=info.get("context") or "No CRM record linked.",
+            knowledge_items=_knowledge_items(session, call.tenant_id),
+            voice_profile=(call.context or {}).get("voice_profile") or {},
+            public_base=_call_base(call),
+            demo_restricted=False,
+        )
+        vcs.store.register(ctx)
+        return ctx
+
+
+@router.websocket("/twilio/stream/{call_id}")
+async def twilio_stream(websocket: WebSocket, call_id: int):
+    """Twilio Media Stream <-> Vapi / OpenAI Realtime bridge (see modules/vapi_voice.py & realtime_voice.py)."""
+    await websocket.accept()
+    try:
+        await realtime_voice.run_bridge(websocket, _realtime_ctx_loader)
+    except Exception:
+        print(f"[realtime] call={call_id} bridge failed:\n{traceback.format_exc()}", flush=True)
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+@router.post("/vapi/webhook/{call_id}")
+async def vapi_webhook(call_id: int, request: Request):
+    """Receive Vapi server events (`transcript`, `tool-calls`, `end-of-call-report`)."""
+    from modules import vapi_voice
+
+    token = request.query_params.get("t")
+    ctx = await asyncio.to_thread(_realtime_ctx_loader, call_id, token)
+    if ctx is None:
+        raise HTTPException(status_code=404, detail="Unknown call")
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"ok": True}
+    msg = (payload or {}).get("message") or payload or {}
+    return await asyncio.to_thread(vapi_voice.handle_vapi_webhook_message, ctx, msg)
 
 
 @router.post("/twilio/answer/{call_id}")
@@ -2965,6 +2999,13 @@ def _finalize_call(call_id: int, tenant_id: Optional[int]) -> None:
         lead_calls.apply_call_result(session, call, lead, force_follow_up=bool(pending))
         session.add(call)
         session.commit()
+
+    # Student profile (counsellor mode) + report to assignee & admins; failures never break finalization.
+    try:
+        from modules import student_counsellor
+        student_counsellor.share_call_report(call_id, tenant_id)
+    except Exception as exc:
+        print(f"[voice_agent] call report sharing failed for call {call_id}: {exc}")
 
     # Persist the transcript as a lead/client conversation in its own session so a
     # summarization or follow-up-detection failure can never roll back the call record.
