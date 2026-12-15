@@ -466,5 +466,9 @@
   "Report question": "Pregunta para el informe",
   "Generating report...": "Generando informe...",
   "Generate AI report": "Generar informe con IA",
-  "Ask about admissions, course enrollments and fee collections. The selected dates, salesperson and course apply to this report.": "Consulta sobre admisiones, inscripciones a cursos y cobros. Las fechas, el vendedor y el curso seleccionados se aplican a este informe."
+  "Ask about admissions, course enrollments and fee collections. The selected dates, salesperson and course apply to this report.": "Consulta sobre admisiones, inscripciones a cursos y cobros. Las fechas, el vendedor y el curso seleccionados se aplican a este informe.",
+  "New Contact": "Nuevo contacto",
+  "Contacts": "Contactos",
+  "Instructor": "Docente",
+  "Instructors": "Instructores"
 }

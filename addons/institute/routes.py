@@ -3658,7 +3658,10 @@ def get_institute_analytics(session: Session = Depends(get_session)):
         next_year, next_month = divmod(month_index + 1, 12)
         month_start = datetime(year, month + 1, 1, tzinfo=timezone.utc)
         month_end = datetime(next_year, next_month + 1, 1, tzinfo=timezone.utc)
-        month_enrollments = [e for e in enrollments if e.enrollment_date and month_start <= e.enrollment_date < month_end]
+        month_enrollments = [
+            e for e in enrollments
+            if e.enrollment_date and month_start <= (e.enrollment_date if e.enrollment_date.tzinfo else e.enrollment_date.replace(tzinfo=timezone.utc)) < month_end
+        ]
         monthly_revenue.append({
             "month": month_start.strftime("%b %Y"),
             "revenue": sum(float(e.amount_paid or 0) for e in month_enrollments),
@@ -3676,11 +3679,13 @@ def get_institute_analytics(session: Session = Depends(get_session)):
         feedbacks = session.exec(select(InstructorFeedback).where(InstructorFeedback.instructor_id == ins.id)).all()
         avg_r = round(sum(f.rating for f in feedbacks) / len(feedbacks), 1) if feedbacks else 0.0
         now = _utcnow()
+        def _aware(dt):
+            return dt if (dt is None or dt.tzinfo) else dt.replace(tzinfo=timezone.utc)
         instructor_stats.append({
             "id": ins.id, "name": ins.name, "batches": len(ins_batches),
             "active_batches": sum(1 for item in ins_batches if item.status == "Active"),
-            "upcoming_batches": sum(1 for item in ins_batches if item.status == "Upcoming" or (item.start_date and item.start_date > now and item.status not in ("Completed", "Cancelled"))),
-            "past_batches": sum(1 for item in ins_batches if item.status == "Completed" or (item.end_date and item.end_date < now)),
+            "upcoming_batches": sum(1 for item in ins_batches if item.status == "Upcoming" or (item.start_date and _aware(item.start_date) > now and item.status not in ("Completed", "Cancelled"))),
+            "past_batches": sum(1 for item in ins_batches if item.status == "Completed" or (item.end_date and _aware(item.end_date) < now)),
             "students": len(ins_student_ids), "avg_rating": avg_r
         })
 
