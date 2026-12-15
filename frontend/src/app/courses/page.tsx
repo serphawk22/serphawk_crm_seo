@@ -5,6 +5,7 @@ import { API_BASE_URL } from "@/config";
 import { motion, AnimatePresence } from "framer-motion";
 import { BookOpen, Plus, Search, Users, Clock, DollarSign, Edit2, Trash2, Eye, ChevronRight, X, Loader2, GraduationCap, Layers, Star, List, LayoutGrid, ArrowUpRight, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
+import { useRole } from "@/context/RoleContext";
 
 interface Course {
   id: number;
@@ -38,6 +39,9 @@ const GRADIENTS: Record<string, string> = {
 };
 
 export default function CoursesPage() {
+  const { role } = useRole();
+  const canCreateOrEditCourse = ["Admin", "SuperAdmin", "Admissions", "Sales", "SalesManager", "Demo"].includes(role);
+  const canDeleteCourse = ["Admin", "SuperAdmin", "Demo"].includes(role);
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -83,11 +87,14 @@ export default function CoursesPage() {
   };
 
   const handleSave = async () => {
-    if (!form.title.trim()) return;
+    if (!form.title.trim()) {
+      setSaveError("Enter a course title.");
+      return;
+    }
     setSaving(true);
     setSaveError("");
     try {
-      const payload = { title: form.title, description: form.description, category: form.category, duration_weeks: form.duration_weeks ? parseInt(form.duration_weeks) : null, duration_hours: form.duration_hours ? parseInt(form.duration_hours) : null, price: parseFloat(form.price) || 0, advance_amount: parseFloat(form.advance_amount) || 0, prerequisites: form.prerequisites, is_active: form.is_active };
+      const payload = { title: form.title.trim(), description: form.description, category: form.category, duration_weeks: form.duration_weeks ? parseInt(form.duration_weeks) : null, duration_hours: form.duration_hours ? parseInt(form.duration_hours) : null, price: parseFloat(form.price) || 0, advance_amount: parseFloat(form.advance_amount) || 0, prerequisites: form.prerequisites, is_active: form.is_active };
       const response = await fetch(editCourse ? `${API_BASE_URL}/courses/${editCourse.id}` : `${API_BASE_URL}/courses`, { method: editCourse ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || "Could not save. Please try again."); }
       setShowModal(false);
@@ -101,7 +108,13 @@ export default function CoursesPage() {
 
   const handleDelete = async (id: number) => {
     if (!confirm("Delete this course?")) return;
-    await fetch(`${API_BASE_URL}/courses/${id}`, { method: "DELETE" });
+    setSaveError("");
+    const res = await fetch(`${API_BASE_URL}/courses/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setSaveError(typeof data.detail === "string" ? data.detail : "Could not delete course.");
+      return;
+    }
     fetchCourses();
   };
 
@@ -130,11 +143,13 @@ export default function CoursesPage() {
           </div>
         </div>
 
-        <button
-          onClick={openCreate}
-          className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs shadow-violet-500/20 transition-all hover:opacity-95 active:scale-95"
-        >
-          <Plus className="w-4 h-4" /> <LocalizedText text={"Create Course"} /></button>
+        {canCreateOrEditCourse && (
+          <button
+            onClick={openCreate}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs shadow-violet-500/20 transition-all hover:opacity-95 active:scale-95"
+          >
+            <Plus className="w-4 h-4" /> <LocalizedText text={"Create Course"} /></button>
+        )}
       </div>
 
       {/* High-density Compact Metrics Strip */}
@@ -330,20 +345,24 @@ export default function CoursesPage() {
                   >
                     <Eye className="w-3.5 h-3.5" />
                   </Link>
-                  <button
-                    onClick={() => openEdit(c)}
-                    title="Edit Course"
-                    className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(c.id)}
-                    title="Delete Course"
-                    className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 dark:hover:bg-rose-900/30 text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canCreateOrEditCourse && (
+                    <button
+                      onClick={() => openEdit(c)}
+                      title="Edit Course"
+                      className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {canDeleteCourse && (
+                    <button
+                      onClick={() => handleDelete(c.id)}
+                      title="Delete Course"
+                      className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 dark:hover:bg-rose-900/30 text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -363,8 +382,8 @@ export default function CoursesPage() {
               <div className={`h-20 bg-gradient-to-br ${GRADIENTS[course.category || "Other"] || GRADIENTS.Other} relative flex items-center justify-center p-3`}>
                 <BookOpen className="w-8 h-8 text-white/30" />
                 <div className="absolute top-2 right-2 flex gap-1">
-                  <button onClick={() => openEdit(course)} className="p-1 bg-black/30 rounded-lg hover:bg-black/50 text-white transition"><Edit2 className="w-3 h-3" /></button>
-                  <button onClick={() => handleDelete(course.id)} className="p-1 bg-black/30 rounded-lg hover:bg-red-500/60 text-white transition"><Trash2 className="w-3 h-3" /></button>
+                  {canCreateOrEditCourse && <button onClick={() => openEdit(course)} className="p-1 bg-black/30 rounded-lg hover:bg-black/50 text-white transition"><Edit2 className="w-3 h-3" /></button>}
+                  {canDeleteCourse && <button onClick={() => handleDelete(course.id)} className="p-1 bg-black/30 rounded-lg hover:bg-red-500/60 text-white transition"><Trash2 className="w-3 h-3" /></button>}
                 </div>
                 {!course.is_active && <div className="absolute top-2 left-2 px-1.5 py-0.2 bg-red-500/80 rounded-full text-[10px] text-white"><LocalizedText text={"Inactive"} /></div>}
               </div>

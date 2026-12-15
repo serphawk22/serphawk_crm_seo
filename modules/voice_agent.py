@@ -67,7 +67,44 @@ def generate_pitch_text(entity_context: str, extra_context: Optional[str] = None
         f'You are an expert outbound sales rep calling on behalf of "{company}", '
         f'{ctx["company_description"]}. Keep the tone {ctx["tone"]}.'
     )
-    prompt = f"""{identity}
+    is_institute = False
+    if profile and profile.tenant_id:
+        try:
+            from modules import features
+            is_institute = bool(features.is_enabled(profile.tenant_id, "institute"))
+        except Exception:
+            is_institute = False
+
+    if is_institute:
+        student_name = (facts.get("company") or "").strip() or "there"
+        prompt = f"""You are {facts["agent"]}, a warm, helpful admissions counsellor calling on behalf of "{company}".
+Write the OPENING PITCH that this AI voice will speak on a phone call to a prospective student or parent.
+You MUST NOT mention any other institute or platform; speak only for "{company}".
+NEVER treat the student as a business or mention "online visibility", "SEO", "digital presence", "link-building", or "reaching customers".
+
+Student & enquiry facts (use these exact details, never a placeholder):
+- Student / contact name: {student_name}
+- Course / program interest: {facts["industry"]}
+- What {company} offers: {facts["offer"]}
+
+Full enquiry information:
+{entity_context}
+
+Write EXACTLY four warm, conversational spoken sentences, following the flow and tone of this reference (adapt naturally to the student's name and course interest):
+"Hi {student_name}! This is {facts["agent"]} calling from {company} regarding your course enquiry. We offer practical, mentor-led training with real-world projects and career support to help you build job-ready skills. I'd love to learn about your background and help you choose the right program and batch timing. Do you have a couple of minutes to chat?"
+
+Rules:
+- Sentence 1: Greet the student warmly by name, introduce yourself as {facts["agent"]} from {company}, and mention their course enquiry (or specific course if known).
+- Sentence 2: Briefly highlight what {company} specializes in (hands-on training, expert mentors, career/placement support) tailored to their interest.
+- Sentence 3: Offer to understand their learning goals and guide them on the right course, fees, or upcoming batch schedule.
+- Sentence 4: End with a friendly, short check-in like "Do you have a couple of minutes to chat?"
+- 55-80 words total, about 25-35 seconds when spoken. Four sentences, no more and no fewer.
+- Natural spoken language: contractions, short sentences, no lists, no markdown, no placeholders, no stage directions.
+- NEVER speak raw CRM field labels, URLs, or internal placeholders (no "Company:", "Website:", "https://...", "Industry:", "Lead status:", or "CRM knowledge base").
+- Write the pitch in {language or ctx["language"]} (natural, native-sounding; keep proper names as they are).
+- Output ONLY the words to be spoken."""
+    else:
+        prompt = f"""{identity}
 Write the OPENING PITCH that this AI voice will speak on a cold/warm phone call to the prospect below.
 You MUST NOT mention any other company or platform; speak only for "{company}".
 

@@ -37,7 +37,7 @@ PRESETS: Dict[str, dict] = {
         "label": "Administrator Instance (Admissions)",
         "description": "Institute administration & admissions workspace: student directory, course batches, enrollments, "
                        "fee collection on remaining balance, admission slips, advance slips, and payment recording.",
-        "features": {"dashboard_b2c", "institute", "work_queue", "teams", "leaderboard", "inbox",
+        "features": {"dashboard_b2c", "contacts", "institute", "work_queue", "teams", "leaderboard", "inbox",
                      "reports", "billing", "invoices", "followups", "followup_board"},
         "settings": {"sales_scoping": True, "home_dashboard": "dashboard_b2c", "default_currency": "INR",
                      "timezone": "Asia/Kolkata",
@@ -67,7 +67,7 @@ PRESETS: Dict[str, dict] = {
     "institute": {
         "label": "Institute",
         "description": "B2C workspace for Sales and Admissions. Track enquiries, enroll students, and manage courses, batches, fees and attendance.",
-        "features": {"dashboard_b2c", "cases", "leads", "work_queue", "task_sheet", "reports", "calls", "teams", "leaderboard", "inbox",
+        "features": {"dashboard_b2c", "cases", "leads", "contacts", "work_queue", "task_sheet", "reports", "calls", "teams", "leaderboard", "inbox",
                      "followups", "email_agent", "support", "institute", "ai_reports", "lead_sources", "lead_source_analytics",
                      "meetings", "invoices", "followup_board", "public_lead_pages"},
         "settings": {"default_currency": "INR", "timezone": "Asia/Kolkata", "lead_assignment": "revenue",

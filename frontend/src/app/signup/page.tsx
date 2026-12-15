@@ -80,7 +80,7 @@ export default function SignupPage() {
         localStorage.setItem("crm_user", JSON.stringify(data.user));
         if (data.token) localStorage.setItem("crm_token", data.token);
         
-        window.location.replace(postAuthDestination(data.user?.role, data.is_new_user));
+        window.location.replace(postAuthDestination(data.user?.role, data.is_new_user, Boolean(data.user?.is_institute)));
       } catch (err: any) {
         setError(err.message || "An error occurred with Google Login.");
       } finally {

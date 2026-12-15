@@ -301,5 +301,193 @@ class Intake(InstituteBase):
         self.assertEqual(r.status_code, 403)
 
 
+class ContactsInInstitute(InstituteBase):
+    def setUp(self):
+        super().setUp()
+        with Session(S.ENGINE) as s:
+            administrator = User(email="admissions@t2.test", password="x", name="Admissions Admin", role="Admissions", tenant_id=2)
+            salesperson = User(email="salesperson@t2.test", password="x", name="Sales Exec", role="Sales", tenant_id=2)
+            s.add(administrator)
+            s.add(salesperson)
+            s.commit()
+            s.refresh(administrator)
+            s.refresh(salesperson)
+            self.administrator = administrator.id
+            self.salesperson = salesperson.id
+
+    def test_contacts_enabled_for_admin_administrator_and_salesperson_in_institute(self):
+        self.assertIn("contacts", presets.PRESETS["institute"]["features"])
+        self.assertIn("contacts", presets.PRESETS["administrator_instance"]["features"])
+
+        for uid in (self.users[2], self.administrator, self.salesperson):
+            feats = self.get("/me/features", uid=uid).json()["features"]
+            self.assertTrue(feats.get("contacts"), f"contacts disabled for uid={uid}")
+
+        # 1. Admin adds a contact (and also creates a lead from it)
+        r_admin = self.post("/contacts", {
+            "first_name": "Aarav",
+            "last_name": "Sharma",
+            "email": "aarav@scmhub.test",
+            "mobile_number": "+919876543210",
+            "alternate_number": "+919876500000",
+            "designation": "Prospective Student",
+            "department": "Supply Chain Management",
+            "notes": "Weekend batch enquiry",
+            "owner_id": self.administrator,
+            "create_new_lead": True,
+        }, uid=self.users[2])
+        self.assertEqual(r_admin.status_code, 200, r_admin.text)
+        c_admin = r_admin.json()
+        self.assertEqual(c_admin["owner_id"], self.administrator)
+        self.assertIsNotNone(c_admin.get("lead_id"))
+
+        # 2. Administrator (Admissions) adds a contact (auto-owned by administrator)
+        r_adm = self.post("/contacts", {
+            "first_name": "Meera",
+            "last_name": "Nair",
+            "email": "meera@scmhub.test",
+            "mobile_number": "+919812345678",
+            "designation": "Parent / Guardian",
+            "department": "Logistics & Warehousing",
+        }, uid=self.administrator)
+        self.assertEqual(r_adm.status_code, 200, r_adm.text)
+        self.assertEqual(r_adm.json()["owner_id"], self.administrator)
+        self.assertEqual(r_adm.json()["created_by"], self.administrator)
+
+        # 3. Salesperson (Sales) adds a contact (auto-owned by salesperson)
+        r_sales = self.post("/contacts", {
+            "first_name": "Rohan",
+            "last_name": "Verma",
+            "email": "rohan@scmhub.test",
+            "mobile_number": "+919900112233",
+            "designation": "Prospective Student",
+            "department": "Procurement",
+        }, uid=self.salesperson)
+        self.assertEqual(r_sales.status_code, 200, r_sales.text)
+        self.assertEqual(r_sales.json()["owner_id"], self.salesperson)
+        self.assertEqual(r_sales.json()["created_by"], self.salesperson)
+
+        # Admin and Administrator see all 3 institute contacts; Salesperson sees their own scoped contact
+        self.assertEqual(self.get("/contacts", uid=self.users[2]).json()["total"], 3)
+        self.assertEqual(self.get("/contacts", uid=self.administrator).json()["total"], 3)
+        sales_contacts = self.get("/contacts", uid=self.salesperson).json()
+        self.assertEqual(sales_contacts["total"], 1)
+        self.assertEqual(sales_contacts["contacts"][0]["first_name"], "Rohan")
+
+    def test_salesperson_and_administrator_can_add_and_view_students(self):
+        # 1. Salesperson adds a student -> auto-assigned to salesperson & visible in their /students list
+        r_sales = self.post("/students", {
+            "name": "Karan Mehta",
+            "email": "karan@scmhub.test",
+            "phone": "+919888877777",
+            "course_interest": "Supply Chain Analytics",
+            "source": "Walk-in",
+        }, uid=self.salesperson)
+        self.assertEqual(r_sales.status_code, 200, r_sales.text)
+        sid_sales = r_sales.json()["student"]["id"]
+        sales_list = self.get("/students", uid=self.salesperson).json()["students"]
+        self.assertIn(sid_sales, [s["id"] for s in sales_list])
+        self.assertEqual(self.patch(f"/students/{sid_sales}", {"qualification": "B.Tech"}, uid=self.salesperson).status_code, 200)
+
+        # 2. Administrator (Admissions) adds a student (and can assign the Sales role salesperson)
+        r_adm = self.post("/students", {
+            "name": "Divya Iyer",
+            "email": "divya@scmhub.test",
+            "phone": "+919777766666",
+            "course_interest": "Global Logistics",
+            "assigned_salesperson_id": self.salesperson,
+            "source": "Phone Call",
+        }, uid=self.administrator)
+        self.assertEqual(r_adm.status_code, 200, r_adm.text)
+        sid_adm = r_adm.json()["student"]["id"]
+        adm_list = self.get("/students", uid=self.administrator).json()["students"]
+        self.assertIn(sid_adm, [s["id"] for s in adm_list])
+        self.assertEqual(self.get(f"/students/{sid_adm}", uid=self.administrator).status_code, 200)
+        self.assertEqual(self.patch(f"/students/{sid_adm}", {"qualification": "MBA"}, uid=self.administrator).status_code, 200)
+
+    def test_salesperson_and_administrator_can_create_and_edit_courses(self):
+        # Salesperson can create and update a course, cannot delete
+        r_sales = self.post("/courses", {
+            "title": "SCM Fundamentals",
+            "category": "Business",
+            "price": 15000.0,
+            "advance_amount": 3000.0,
+            "duration_weeks": 8,
+            "is_active": True,
+        }, uid=self.salesperson)
+        self.assertEqual(r_sales.status_code, 200, r_sales.text)
+        cid_sales = r_sales.json()["course"]["id"]
+        self.assertEqual(self.patch(f"/courses/{cid_sales}", {"price": 16000.0}, uid=self.salesperson).status_code, 200)
+        self.assertEqual(self.client.delete(f"/courses/{cid_sales}", headers=self.h(self.salesperson)).status_code, 403)
+
+        # Administrator (Admissions) can create and update a course, cannot delete
+        r_adm = self.post("/courses", {
+            "title": "Warehouse & Inventory Mastery",
+            "category": "Business",
+            "price": 20000.0,
+            "advance_amount": 5000.0,
+            "duration_weeks": 10,
+            "is_active": True,
+        }, uid=self.administrator)
+        self.assertEqual(r_adm.status_code, 200, r_adm.text)
+        cid_adm = r_adm.json()["course"]["id"]
+        self.assertEqual(self.patch(f"/courses/{cid_adm}", {"duration_weeks": 12}, uid=self.administrator).status_code, 200)
+        self.assertEqual(self.client.delete(f"/courses/{cid_adm}", headers=self.h(self.administrator)).status_code, 403)
+
+        # Both courses appear in GET /courses
+        titles = [c["title"] for c in self.get("/courses", uid=self.administrator).json()["courses"]]
+        self.assertIn("SCM Fundamentals", titles)
+        self.assertIn("Warehouse & Inventory Mastery", titles)
+
+    def test_sales_and_administrator_receive_institute_dashboard_routing_and_stats(self):
+        # /users/me marks institute accounts with is_institute=True (and False for non-institute tenants)
+        for uid in (self.users[2], self.administrator, self.salesperson, self.sales):
+            me = self.get("/users/me", uid=uid).json()["user"]
+            self.assertTrue(me.get("is_institute"), f"expected is_institute=True for uid={uid}")
+            stats = self.get("/dashboard-b2c/stats", uid=uid)
+            self.assertEqual(stats.status_code, 200, stats.text)
+        non_inst_me = self.get("/users/me", uid=self.users[3], tid=3).json()["user"]
+        self.assertFalse(non_inst_me.get("is_institute"))
+
+    def test_salesperson_and_administrator_can_add_and_edit_instructors(self):
+        cid = self.make_course(title="Logistics Operations")
+
+        # 1. Salesperson can add and edit an instructor, cannot delete
+        r_sales = self.post("/instructors", {
+            "name": "Prof. Vikram Rao",
+            "course_id": cid,
+            "email": "vikram@scmhub.test",
+            "phone": "+919800001111",
+            "expertise": "Logistics Operations",
+            "qualification": "MBA",
+            "experience_years": 8,
+            "is_active": True,
+        }, uid=self.salesperson)
+        self.assertEqual(r_sales.status_code, 200, r_sales.text)
+        iid_sales = self._id(r_sales.json(), "instructor")
+        self.assertEqual(self.patch(f"/instructors/{iid_sales}", {"experience_years": 9}, uid=self.salesperson).status_code, 200)
+        self.assertEqual(self.client.delete(f"/instructors/{iid_sales}", headers=self.h(self.salesperson)).status_code, 403)
+
+        # 2. Administrator (Admissions) can add and edit an instructor, cannot delete
+        r_adm = self.post("/instructors", {
+            "name": "Dr. Anita Menon",
+            "course_id": cid,
+            "email": "anita@scmhub.test",
+            "phone": "+919800002222",
+            "expertise": "Procurement & Sourcing",
+            "qualification": "PhD",
+            "experience_years": 12,
+            "is_active": True,
+        }, uid=self.administrator)
+        self.assertEqual(r_adm.status_code, 200, r_adm.text)
+        iid_adm = self._id(r_adm.json(), "instructor")
+        self.assertEqual(self.patch(f"/instructors/{iid_adm}", {"qualification": "PhD, CSCP"}, uid=self.administrator).status_code, 200)
+        self.assertEqual(self.client.delete(f"/instructors/{iid_adm}", headers=self.h(self.administrator)).status_code, 403)
+
+        names = [i["name"] for i in self.get("/instructors", uid=self.administrator).json()["instructors"]]
+        self.assertIn("Prof. Vikram Rao", names)
+        self.assertIn("Dr. Anita Menon", names)
+
+
 if __name__ == "__main__":
     unittest.main()

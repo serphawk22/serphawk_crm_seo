@@ -484,10 +484,18 @@ export default function OperationsDashboard({
         <div className="flex flex-wrap items-center gap-2">
           {hasFeature("leads") && (
             <Link
-              href="/leads"
+              href="/leads?action=add"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-xs transition-all active:scale-95"
             >
               <Plus className="w-3.5 h-3.5 text-blue-500" /> {t("New Lead")}
+            </Link>
+          )}
+          {viewMode === "b2c" && hasFeature("institute") && hasFeature("contacts") && (
+            <Link
+              href="/contacts?action=add"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-indigo-500 hover:text-indigo-600 shadow-xs transition-all active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5 text-indigo-500" /> {t("New Contact")}
             </Link>
           )}
           {viewMode !== "b2c" && hasFeature("clients") && (
@@ -500,10 +508,18 @@ export default function OperationsDashboard({
           )}
           {(viewMode === "b2c" || viewMode === "all") && hasFeature("institute") && (
             <Link
-              href="/students"
+              href="/students?action=add"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-emerald-500 hover:text-emerald-600 shadow-xs transition-all active:scale-95"
             >
               <Plus className="w-3.5 h-3.5 text-emerald-500" /> {t("Student")}
+            </Link>
+          )}
+          {viewMode === "b2c" && hasFeature("institute") && (
+            <Link
+              href="/instructors?action=add"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-amber-500 hover:text-amber-600 shadow-xs transition-all active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5 text-amber-500" /> {t("Instructor")}
             </Link>
           )}
           {hasFeature("meetings") && (

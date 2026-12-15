@@ -1463,7 +1463,7 @@ def _validate_salesperson(session: Session, user_id: Optional[int]):
     if user_id is None:
         return None
     user = session.get(User, user_id)
-    if not user or not user.is_active or user.role not in ("Admin", "SalesManager", "Employee"):
+    if not user or not user.is_active or user.role not in ("Admin", "SalesManager", "Employee", "Sales"):
         raise HTTPException(status_code=422, detail="Choose an active salesperson")
     return user
 
@@ -1626,10 +1626,11 @@ def get_courses(session: Session = Depends(get_session)):
 
 @router.post("/courses")
 def create_course(body: CourseCreateRequest, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin"])
+    actor = _require_roles(session, ["Admin", "SalesManager", "Sales", "Admissions", "Demo"])
     import re
     slug = re.sub(r'[^a-z0-9]+', '-', body.title.lower()).strip('-') if body.title else None
     course = Course(
+        tenant_id=actor.tenant_id,
         title=body.title, slug=slug, description=body.description, category=body.category,
         duration_weeks=body.duration_weeks, duration_hours=body.duration_hours,
         price=body.price, advance_amount=body.advance_amount, prerequisites=body.prerequisites,
@@ -1707,7 +1708,7 @@ def get_course(course_id: int, session: Session = Depends(get_session)):
 
 @router.patch("/courses/{course_id}")
 def update_course(course_id: int, body: CourseUpdateRequest, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin"])
+    _require_roles(session, ["Admin", "SalesManager", "Sales", "Admissions", "Demo"])
     course = session.get(Course, course_id)
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
@@ -1733,7 +1734,7 @@ def delete_course(course_id: int, session: Session = Depends(get_session)):
 
 @router.get("/instructors")
 def get_instructors(session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern"])
+    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern", "Admissions"])
     instructors = session.exec(select(Instructor).order_by(Instructor.created_at.desc())).all()
     if not instructors:
         return {"instructors": []}
@@ -1794,7 +1795,7 @@ def get_instructors(session: Session = Depends(get_session)):
 
 @router.post("/instructors")
 def create_instructor(body: InstructorCreateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Employee", "Demo"])
+    actor = _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Sales", "Admissions", "Employee", "Demo"])
     data = body.dict()
     if not data.get("tenant_id") and hasattr(actor, "tenant_id"):
         data["tenant_id"] = actor.tenant_id
@@ -1807,7 +1808,7 @@ def create_instructor(body: InstructorCreateRequest, session: Session = Depends(
 
 @router.get("/instructors/{instructor_id}")
 def get_instructor(instructor_id: int, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern"])
+    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Intern", "Admissions"])
     instructor = session.get(Instructor, instructor_id)
     if not instructor:
         raise HTTPException(status_code=404, detail="Instructor not found")
@@ -1914,7 +1915,7 @@ def get_instructor(instructor_id: int, session: Session = Depends(get_session)):
 
 @router.patch("/instructors/{instructor_id}")
 def update_instructor(instructor_id: int, body: InstructorUpdateRequest, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin"])
+    _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Sales", "Admissions", "Employee", "Demo"])
     instructor = session.get(Instructor, instructor_id)
     if not instructor:
         raise HTTPException(status_code=404, detail="Instructor not found")
@@ -2026,7 +2027,7 @@ def get_batches(course_id: Optional[int] = None, instructor_id: Optional[int] = 
 
 @router.post("/batches")
 def create_batch(body: BatchCreateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"])
     course = session.get(Course, body.course_id)
     if not course or not course.is_active:
         raise HTTPException(status_code=404, detail="Active course not found")
@@ -2159,7 +2160,7 @@ def get_batch(batch_id: int, session: Session = Depends(get_session)):
 
 @router.patch("/batches/{batch_id}")
 def update_batch(batch_id: int, body: BatchUpdateRequest, session: Session = Depends(get_session)):
-    _require_roles(session, ["Admin", "Employee"])
+    _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"])
     batch = session.get(Batch, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
@@ -2189,7 +2190,7 @@ def delete_batch(batch_id: int, session: Session = Depends(get_session)):
 
 @router.get("/students")
 def get_students(status: Optional[str] = None, q: Optional[str] = None, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo", "Admissions"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     actor_role = _normalize_role(actor.role)
     query = select(Student)
     if actor_role == "Admissions":
@@ -2251,7 +2252,7 @@ def get_students(status: Optional[str] = None, q: Optional[str] = None, session:
 
 @router.post("/students")
 def create_student(body: StudentCreateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"])
     actor_role = _normalize_role(actor.role)
     if body.gpa is not None and not 0 <= body.gpa <= 10:
         raise HTTPException(status_code=422, detail="GPA must be between 0 and 10")
@@ -2278,9 +2279,12 @@ def create_student(body: StudentCreateRequest, session: Session = Depends(get_se
         guardian_name=body.guardian_name, guardian_phone=body.guardian_phone,
         source=body.source, lead_id=body.lead_id, assigned_salesperson_id=salesperson_id, notes=body.notes
     )
-    from addons.institute.admissions import choose_admissions_assignee
-    assignee = choose_admissions_assignee(session, current_tenant_id.get())
-    student.admissions_assignee_id = assignee.id if assignee else None
+    if actor_role == "Admissions":
+        student.admissions_assignee_id = actor.id
+    else:
+        from addons.institute.admissions import choose_admissions_assignee
+        assignee = choose_admissions_assignee(session, current_tenant_id.get())
+        student.admissions_assignee_id = assignee.id if assignee else None
     session.add(student)
     session.commit()
     return {"student": {"id": student.id, "name": student.name, "email": student.email, "phone": student.phone, "status": student.status}}
@@ -2288,7 +2292,7 @@ def create_student(body: StudentCreateRequest, session: Session = Depends(get_se
 
 @router.get("/students/{student_id}")
 def get_student(student_id: int, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Instructor", "Student", "Demo", "Admissions"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Instructor", "Student", "Demo", "Admissions"])
     actor_role = _normalize_role(actor.role)
     student = session.get(Student, student_id)
     if not student or (student.tenant_id and actor_role != "SuperAdmin" and student.tenant_id != actor.tenant_id):
@@ -2384,10 +2388,11 @@ def get_student(student_id: int, session: Session = Depends(get_session)):
 
 @router.patch("/students/{student_id}")
 def update_student(student_id: int, body: StudentUpdateRequest, session: Session = Depends(get_session)):
-    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Demo"])
+    actor = _require_roles(session, ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"])
     student = session.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
+    _require_student_salesperson_access(actor, student, session)
     data = body.dict(exclude_unset=True)
     auto_assign = data.pop("auto_assign_salesperson", False)
     assigned_salesperson_id = data.pop("assigned_salesperson_id", None)

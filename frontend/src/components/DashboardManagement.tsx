@@ -19,9 +19,11 @@ export default function DashboardManagement({ variant, unassignedLeads, todayTas
   if (!show(variant === "command_center" ? "work" : "operations")) return null;
   const links = [
     { module: "leads", href: "/leads", label: managesCompany ? "Assign Leads" : "Leads", allowed: managesCompany || role === "SalesManager" || role === "Sales" },
+    { module: "contacts", href: "/contacts", label: "Contacts", allowed: hasFeature("institute") && (managesCompany || role === "Admissions" || role === "SalesManager" || role === "Sales") },
     { module: "task_sheet", href: "/task-sheet", label: "Staff Task Sheet", allowed: true },
     { module: "institute", href: "/students", label: "Students", allowed: true },
-    { module: "institute", href: "/enrollments", label: "Enrollments & Fees", allowed: managesCompany || role === "SalesManager" || role === "Employee" },
+    { module: "institute", href: "/instructors", label: "Instructors", allowed: managesCompany || role === "Admissions" || role === "SalesManager" || role === "Sales" || role === "Employee" },
+    { module: "institute", href: "/enrollments", label: "Enrollments & Fees", allowed: managesCompany || role === "Admissions" || role === "SalesManager" || role === "Employee" },
     { module: "institute", href: "/schedule", label: "Important Dates", allowed: true },
     { module: "reports", href: "/reports", label: "Full Analytics", allowed: managesCompany || role === "SalesManager" || role === "Sales" },
     { module: "teams", href: "/teams", label: "Team Directory", allowed: managesCompany || role === "SalesManager" },

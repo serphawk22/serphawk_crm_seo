@@ -1,11 +1,13 @@
 "use client";
 import LocalizedText from "@/components/LocalizedText";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import { API_BASE_URL } from "@/config";
 import { motion, AnimatePresence } from "framer-motion";
 import { UserCog, Plus, Search, Star, Layers, Users, Mail, Phone, X, Loader2, Edit2, Trash2, Eye, Award, Briefcase, List, LayoutGrid, ArrowUpRight, CheckCircle2, UserCheck, GraduationCap } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import CreateInstituteLoginButton from "@/components/CreateInstituteLoginButton";
+import { useRole } from "@/context/RoleContext";
 
 interface Instructor {
   id: number;
@@ -29,7 +31,13 @@ interface Instructor {
   created_at: string;
 }
 
-export default function InstructorsPage() {
+function InstructorsPageContent() {
+  const { role } = useRole();
+  const searchParams = useSearchParams();
+  const canAddOrEditInstructor = ["Admin", "SuperAdmin", "Admissions", "Sales", "SalesManager", "Employee", "Demo"].includes(role);
+  const canDeleteInstructor = ["Admin", "SuperAdmin", "Demo"].includes(role);
+  const canCreateLogin = ["Admin", "SuperAdmin"].includes(role);
+
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +47,7 @@ export default function InstructorsPage() {
   const [editInstructor, setEditInstructor] = useState<Instructor | null>(null);
   const [form, setForm] = useState({ name: "", course_id: "", email: "", phone: "", bio: "", expertise: "", qualification: "", experience_years: "", is_active: true });
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const fetch_ = async () => {
     setLoading(true);
@@ -60,6 +69,15 @@ export default function InstructorsPage() {
   };
   useEffect(() => { fetch_(); }, []);
 
+  useEffect(() => {
+    if (searchParams?.get("action") === "add" && canAddOrEditInstructor) {
+      openCreate();
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/instructors");
+      }
+    }
+  }, [searchParams, canAddOrEditInstructor]);
+
   const filtered = instructors.filter(i =>
     !search ||
     i.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -69,30 +87,42 @@ export default function InstructorsPage() {
   );
 
   const openCreate = () => {
+    setSaveError("");
     setEditInstructor(null);
     setForm({ name: "", course_id: "", email: "", phone: "", bio: "", expertise: "", qualification: "", experience_years: "", is_active: true });
     setShowModal(true);
   };
   const openEdit = (i: Instructor) => {
+    setSaveError("");
     setEditInstructor(i);
     setForm({ name: i.name, course_id: i.course_id ? String(i.course_id) : "", email: i.email || "", phone: i.phone || "", bio: i.bio || "", expertise: i.expertise || "", qualification: i.qualification || "", experience_years: i.experience_years?.toString() || "", is_active: i.is_active });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim()) {
+      setSaveError("Enter the instructor's name.");
+      return;
+    }
     setSaving(true);
+    setSaveError("");
     try {
       const payload = {
         ...form,
+        name: form.name.trim(),
         course_id: form.course_id ? parseInt(form.course_id) : null,
         experience_years: form.experience_years ? parseInt(form.experience_years) : null
       };
       const url = editInstructor ? `${API_BASE_URL}/instructors/${editInstructor.id}` : `${API_BASE_URL}/instructors`;
-      await fetch(url, { method: editInstructor ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const response = await fetch(url, { method: editInstructor ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(typeof data.detail === "string" ? data.detail : "Could not save instructor.");
+      }
       setShowModal(false);
       fetch_();
     } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Could not save instructor.");
     } finally {
       setSaving(false);
     }
@@ -100,7 +130,13 @@ export default function InstructorsPage() {
 
   const handleDelete = async (id: number) => {
     if (!confirm("Delete instructor?")) return;
-    await fetch(`${API_BASE_URL}/instructors/${id}`, { method: "DELETE" });
+    setSaveError("");
+    const res = await fetch(`${API_BASE_URL}/instructors/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setSaveError(typeof data.detail === "string" ? data.detail : "Could not delete instructor.");
+      return;
+    }
     fetch_();
   };
 
@@ -110,6 +146,9 @@ export default function InstructorsPage() {
 
   return (
     <div className="space-y-4">
+      {saveError && !showModal && (
+        <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{saveError}</p>
+      )}
       {/* Executive Compact Header */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -128,11 +167,13 @@ export default function InstructorsPage() {
           </div>
         </div>
 
-        <button
-          onClick={openCreate}
-          className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs shadow-amber-500/20 transition-all hover:opacity-95 active:scale-95"
-        >
-          <Plus className="w-4 h-4" /> <LocalizedText text={"Add Instructor"} /></button>
+        {canAddOrEditInstructor && (
+          <button
+            onClick={openCreate}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs shadow-amber-500/20 transition-all hover:opacity-95 active:scale-95"
+          >
+            <Plus className="w-4 h-4" /> <LocalizedText text={"Add Instructor"} /></button>
+        )}
       </div>
 
       {/* High-density Compact Metrics Strip */}
@@ -302,9 +343,11 @@ export default function InstructorsPage() {
 
                 {/* Actions */}
                 <div className="col-span-1 sm:col-span-2 lg:col-span-2 flex items-center justify-end gap-1.5">
-                  <div className="shrink-0">
-                    <CreateInstituteLoginButton profileId={ins.id} profileKind="instructors" hasAccount={Boolean(ins.user_id)} hasEmail={Boolean(ins.email)} onCreated={fetch_} />
-                  </div>
+                  {canCreateLogin && (
+                    <div className="shrink-0">
+                      <CreateInstituteLoginButton profileId={ins.id} profileKind="instructors" hasAccount={Boolean(ins.user_id)} hasEmail={Boolean(ins.email)} onCreated={fetch_} />
+                    </div>
+                  )}
                   <Link
                     href={`/instructors/${ins.id}`}
                     title="View Performance"
@@ -312,20 +355,24 @@ export default function InstructorsPage() {
                   >
                     <Eye className="w-3.5 h-3.5" />
                   </Link>
-                  <button
-                    onClick={() => openEdit(ins)}
-                    title="Edit Instructor"
-                    className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(ins.id)}
-                    title="Delete Instructor"
-                    className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 dark:hover:bg-rose-900/30 text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canAddOrEditInstructor && (
+                    <button
+                      onClick={() => openEdit(ins)}
+                      title="Edit Instructor"
+                      className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {canDeleteInstructor && (
+                    <button
+                      onClick={() => handleDelete(ins.id)}
+                      title="Delete Instructor"
+                      className="p-1.5 rounded-lg border border-slate-200/90 dark:border-white/10 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 dark:hover:bg-rose-900/30 text-slate-500 dark:text-zinc-400 transition-colors shadow-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -374,17 +421,23 @@ export default function InstructorsPage() {
               </div>
 
               <div className="pt-2.5 border-t border-slate-100 dark:border-white/5 flex items-center justify-between gap-1.5">
-                <CreateInstituteLoginButton profileId={ins.id} profileKind="instructors" hasAccount={Boolean(ins.user_id)} hasEmail={Boolean(ins.email)} onCreated={fetch_} />
+                {canCreateLogin ? (
+                  <CreateInstituteLoginButton profileId={ins.id} profileKind="instructors" hasAccount={Boolean(ins.user_id)} hasEmail={Boolean(ins.email)} onCreated={fetch_} />
+                ) : <span />}
                 <div className="flex items-center gap-1">
                   <Link href={`/instructors/${ins.id}`} title="View" className="p-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 hover:bg-amber-50 text-slate-500">
                     <Eye className="w-3.5 h-3.5" />
                   </Link>
-                  <button onClick={() => openEdit(ins)} title="Edit" className="p-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 hover:bg-slate-100 text-slate-500">
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button onClick={() => handleDelete(ins.id)} title="Delete" className="p-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 hover:bg-rose-50 text-slate-500">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canAddOrEditInstructor && (
+                    <button onClick={() => openEdit(ins)} title="Edit" className="p-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 hover:bg-slate-100 text-slate-500">
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {canDeleteInstructor && (
+                    <button onClick={() => handleDelete(ins.id)} title="Delete" className="p-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 hover:bg-rose-50 text-slate-500">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -455,6 +508,9 @@ export default function InstructorsPage() {
                   <span className="text-xs font-semibold text-slate-700 dark:text-zinc-300"><LocalizedText text={"Instructor is Active"} /></span>
                 </div>
               </div>
+              {saveError && (
+                <p role="alert" className="mt-3 text-xs sm:text-sm text-red-600 dark:text-red-400">{saveError}</p>
+              )}
               <div className="flex gap-2.5 mt-5">
                 <button onClick={() => setShowModal(false)} className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 font-semibold text-xs sm:text-sm hover:bg-slate-200"><LocalizedText text={"Cancel"} /></button>
                 <button onClick={handleSave} disabled={saving} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white font-semibold text-xs sm:text-sm hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2 shadow-xs">
@@ -467,5 +523,13 @@ export default function InstructorsPage() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+export default function InstructorsPage() {
+  return (
+    <Suspense fallback={null}>
+      <InstructorsPageContent />
+    </Suspense>
   );
 }

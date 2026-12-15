@@ -444,7 +444,10 @@ export default function BatchesPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-zinc-400 mb-1"><LocalizedText text={"Instructor"} /></label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-zinc-400"><LocalizedText text={"Instructor"} /></label>
+                    <Link href="/instructors?action=add" className="text-[11px] font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400">+ Add Instructor</Link>
+                  </div>
                   <select value={form.instructor_id} disabled={!editBatch && form.auto_assign_instructor} onChange={e => setForm({ ...form, instructor_id: e.target.value })} className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 dark:border-white/10 dark:bg-zinc-800 dark:text-white focus:outline-none focus:border-blue-500 disabled:opacity-50">
                     <option value="">{form.auto_assign_instructor && !editBatch ? "Assigned automatically" : "Select instructor"}</option>
                     {instructors.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
