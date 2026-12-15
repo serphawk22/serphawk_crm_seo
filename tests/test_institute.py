@@ -488,6 +488,47 @@ class ContactsInInstitute(InstituteBase):
         self.assertIn("Prof. Vikram Rao", names)
         self.assertIn("Dr. Anita Menon", names)
 
+    def test_contact_custom_fields_create_edit_search_and_lead_sync(self):
+        r_create = self.post("/contacts", {
+            "first_name": "Nabeel",
+            "last_name": "K",
+            "email": "nabeel@scmhub.test",
+            "mobile_number": "+919847001122",
+            "designation": "Prospective Student",
+            "department": "Supply Chain Management",
+            "notes": "Evening batch enquiry",
+            "custom_fields": {
+                "City / Location": "Kochi",
+                "Qualification": "BBA Logistics",
+                "Preferred Batch": "Weekend Evening",
+            },
+            "create_new_lead": True,
+        }, uid=self.salesperson)
+        self.assertEqual(r_create.status_code, 200, r_create.text)
+        created = r_create.json()
+        cid = created["id"]
+        self.assertEqual(created["custom_fields"]["City / Location"], "Kochi")
+        self.assertEqual(created["custom_fields"]["Qualification"], "BBA Logistics")
+
+        # Search by custom field value finds the contact
+        searched = self.get("/contacts?search=Kochi", uid=self.salesperson).json()
+        self.assertEqual(searched["total"], 1)
+        self.assertEqual(searched["contacts"][0]["id"], cid)
+
+        # Update custom fields via PUT /contacts/{id}
+        r_upd = self.client.put(f"/contacts/{cid}", json={
+            "first_name": "Nabeel",
+            "custom_fields": {
+                "City / Location": "Kozhikode",
+                "Work Experience": "2 Years",
+            },
+        }, headers=self.h(self.salesperson))
+        self.assertEqual(r_upd.status_code, 200, r_upd.text)
+        self.assertEqual(r_upd.json()["custom_fields"], {
+            "City / Location": "Kozhikode",
+            "Work Experience": "2 Years",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

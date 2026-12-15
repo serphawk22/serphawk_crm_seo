@@ -203,8 +203,8 @@ const ContactRow = ({
                   );
                 })}
                 {contact.custom_fields && Object.entries(contact.custom_fields)
-                  .filter(([k]) => k !== 'business_name')
-                  .slice(0, 4)
+                  .filter(([k, v]) => k !== 'business_name' && v !== null && v !== undefined && String(v).trim() !== '')
+                  .slice(0, 8)
                   .map(([k, v]) => (
                     <span key={k} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/60" title={`${k}: ${String(v)}`}>
                       <span className="font-bold opacity-75">{k}:</span> {String(v)}
@@ -431,6 +431,14 @@ function ContactsPageContent() {
   const [saving, setSaving] = useState(false);
   const auxiliaryLoaded = useRef(false);
 
+  const SUGGESTED_CUSTOM_FIELDS = [
+    "City / Location",
+    "Qualification",
+    "Preferred Batch",
+    "Work Experience",
+    "Referral Source",
+  ];
+
   const emptyForm = {
     id: null,
     first_name: "",
@@ -443,6 +451,7 @@ function ContactsPageContent() {
     notes: "",
     owner_id: "" as number | "",
     create_new_lead: false,
+    custom_field_rows: [] as Array<{ key: string; value: string }>,
     linkedin_url: "",
     twitter_url: "",
     parent_contact_id: null,
@@ -451,6 +460,17 @@ function ContactsPageContent() {
     is_primary: false,
   };
   const [form, setForm] = useState<any>(emptyForm);
+
+  const knownCustomFieldKeys = Array.from(
+    new Set([
+      ...SUGGESTED_CUSTOM_FIELDS,
+      ...[...contacts, ...allFlatContacts].flatMap((c: any) =>
+        c?.custom_fields && typeof c.custom_fields === "object"
+          ? Object.keys(c.custom_fields).filter((k) => k !== "business_name" && k.trim())
+          : []
+      ),
+    ])
+  );
 
   useEffect(() => {
     fetchUsers();
@@ -861,6 +881,12 @@ function ContactsPageContent() {
     const parts = (contact.full_name || "").split(" ");
     const firstName = contact.first_name || parts[0] || "";
     const lastName = contact.last_name || parts.slice(1).join(" ") || "";
+    const customFieldRows =
+      contact.custom_fields && typeof contact.custom_fields === "object"
+        ? Object.entries(contact.custom_fields)
+            .filter(([k]) => k !== "business_name")
+            .map(([k, v]) => ({ key: String(k), value: v == null ? "" : String(v) }))
+        : [];
     setForm({
       id: contact.id,
       first_name: firstName,
@@ -873,6 +899,7 @@ function ContactsPageContent() {
       notes: contact.notes || "",
       owner_id: contact.owner_id || "",
       create_new_lead: false,
+      custom_field_rows: customFieldRows,
       linkedin_url: contact.linkedin_url || "",
       twitter_url: contact.twitter_url || "",
       parent_contact_id: contact.parent_contact_id || null,
@@ -961,6 +988,16 @@ function ContactsPageContent() {
       }
       if (canAssignOwner && form.owner_id) {
         payload.owner_id = Number(form.owner_id);
+      }
+      const customFieldsObj: Record<string, string> = {};
+      (form.custom_field_rows || []).forEach((row: { key: string; value: string }) => {
+        const k = (row.key || "").trim();
+        if (k) {
+          customFieldsObj[k] = (row.value || "").trim();
+        }
+      });
+      if (Object.keys(customFieldsObj).length > 0 || form.id) {
+        payload.custom_fields = customFieldsObj;
       }
     }
 
@@ -2347,6 +2384,113 @@ function ContactsPageContent() {
                       className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white resize-none"
                       placeholder="Batch timing preference, background, or admissions/sales notes..."
                     />
+                  </div>
+                )}
+
+                {isInstitute && (
+                  <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/60 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest">
+                        Custom Fields
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev: any) => ({
+                            ...prev,
+                            custom_field_rows: [...(prev.custom_field_rows || []), { key: "", value: "" }],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Custom Field</span>
+                      </button>
+                    </div>
+
+                    {/* Quick-add preset field chips */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SUGGESTED_CUSTOM_FIELDS.filter(
+                        (preset) => !(form.custom_field_rows || []).some((r: any) => (r.key || "").trim().toLowerCase() === preset.toLowerCase())
+                      ).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setForm((prev: any) => ({
+                              ...prev,
+                              custom_field_rows: [...(prev.custom_field_rows || []), { key: preset, value: "" }],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-2.5 h-2.5 opacity-70" />
+                          <span>{preset}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {(form.custom_field_rows || []).length === 0 ? (
+                      <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+                        Click <strong>+ Add Custom Field</strong> or pick a quick chip above to add any custom details.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <datalist id="institute-custom-field-keys">
+                          {knownCustomFieldKeys.map((k) => (
+                            <option key={k} value={k} />
+                          ))}
+                        </datalist>
+                        {(form.custom_field_rows || []).map((row: { key: string; value: string }, idx: number) => (
+                          <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                            <input
+                              type="text"
+                              list="institute-custom-field-keys"
+                              value={row.key}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setForm((prev: any) => ({
+                                  ...prev,
+                                  custom_field_rows: prev.custom_field_rows.map((r: any, i: number) =>
+                                    i === idx ? { ...r, key: val } : r
+                                  ),
+                                }));
+                              }}
+                              placeholder="Field name (e.g. City)"
+                              className="col-span-5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                            />
+                            <input
+                              type="text"
+                              value={row.value}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setForm((prev: any) => ({
+                                  ...prev,
+                                  custom_field_rows: prev.custom_field_rows.map((r: any, i: number) =>
+                                    i === idx ? { ...r, value: val } : r
+                                  ),
+                                }));
+                              }}
+                              placeholder="Value..."
+                              className="col-span-6 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm((prev: any) => ({
+                                  ...prev,
+                                  custom_field_rows: prev.custom_field_rows.filter((_: any, i: number) => i !== idx),
+                                }))
+                              }
+                              title="Remove field"
+                              className="col-span-1 flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                            >
+                              <Trash className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 

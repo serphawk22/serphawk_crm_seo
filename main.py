@@ -17770,6 +17770,7 @@ def get_contacts(
                 Contact.alternate_number.ilike(f"%{s}%"),
                 Contact.designation.ilike(f"%{s}%"),
                 Contact.department.ilike(f"%{s}%"),
+                func.cast(Contact.custom_fields, Text).ilike(f"%{s}%"),
                 Contact.lead_id.in_(matching_lead_ids),
                 Contact.client_id.in_(matching_client_ids),
                 Contact.id.in_(matching_lead_contact_ids),
@@ -17979,11 +17980,18 @@ def create_contact(body: ContactCreateRequest, session: Session = Depends(get_se
         client_ids.append(body.client_id)
 
     if body.create_new_lead:
+        lead_notes_parts = []
+        if contact.notes:
+            lead_notes_parts.append(contact.notes)
+        if isinstance(contact.custom_fields, dict) and contact.custom_fields:
+            cf_lines = [f"{k}: {v}" for k, v in contact.custom_fields.items() if str(k).strip() and v is not None and str(v).strip()]
+            if cf_lines:
+                lead_notes_parts.append("Custom Fields:\n" + "\n".join(cf_lines))
         lead = Lead(
             company_name=contact.full_name,
             email=contact.email,
             phone=contact.mobile_number,
-            notes=contact.notes,
+            notes="\n\n".join(lead_notes_parts) if lead_notes_parts else None,
             status="New",
             source="Contact Form"
         )
