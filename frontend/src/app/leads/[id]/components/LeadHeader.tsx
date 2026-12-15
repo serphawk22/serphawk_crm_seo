@@ -119,8 +119,14 @@ export default function LeadHeader({
   const services = lead?.services_offered || null;
   const companyName = lead?.company_name || lead?.company_name || lead?.projectName || (lead?.customFields?.sheet_data?.['Client Name']) || null;
   const customFieldsData = lead?.custom_fields || lead?.customFields || {};
+  const rawTags = customFieldsData.tags;
+  const leadTags = Array.from(new Set(
+    (Array.isArray(rawTags) ? rawTags : typeof rawTags === "string" ? rawTags.split(/[;,]/) : [])
+      .map((tag: unknown) => String(tag).trim())
+      .filter(Boolean),
+  ));
   const customFieldsEntries = typeof customFieldsData === "object" && customFieldsData !== null && !Array.isArray(customFieldsData)
-    ? Object.entries(customFieldsData).filter(([k]) => k !== 'sheet_data')
+    ? Object.entries(customFieldsData).filter(([k]) => k !== 'sheet_data' && k.toLowerCase() !== 'tags')
     : [];
 
   return (
@@ -284,6 +290,16 @@ export default function LeadHeader({
                 <LeadCallStatusBadge status={lead?.latest_call_status} at={lead?.latest_call_at} />
               )}
             </div>
+
+            {leadTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {leadTags.map((tag) => (
+                  <span key={tag} className="inline-flex items-center rounded-full bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {/* Custom Metadata Fields Badges */}
             {customFieldsEntries.length > 0 && (

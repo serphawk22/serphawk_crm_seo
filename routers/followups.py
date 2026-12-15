@@ -28,7 +28,7 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -40,6 +40,7 @@ from database import (
     Lead, LeadNote, Remark, SentEmail, Tenant, User,
 )
 from modules import company_mailer, email_ai, followup_ai
+from modules.whatsapp import send_crm_whatsapp_notification
 from modules import followups_core as core
 from routers import inbox
 
@@ -518,7 +519,12 @@ def _validate_email_fields(fu: FollowUp):
 
 
 @router.post("/followups")
-def create_followup(body: FollowUpCreate, v: inbox.Viewer = Depends(get_viewer), session: Session = Depends(get_session)):
+def create_followup(
+    body: FollowUpCreate,
+    background_tasks: BackgroundTasks,
+    v: inbox.Viewer = Depends(get_viewer),
+    session: Session = Depends(get_session),
+):
     info = _check_record(session, v, body.lead_id, body.client_id)
     if not (body.lead_id or body.client_id or (body.contact_email or "").strip()):
         raise HTTPException(status_code=400, detail="Link the follow-up to a lead, a client, or a contact email.")
@@ -572,6 +578,14 @@ def create_followup(body: FollowUpCreate, v: inbox.Viewer = Depends(get_viewer),
                     core.record_path(fu.lead_id, fu.client_id))
     session.commit()
     session.refresh(fu)
+    background_tasks.add_task(send_crm_whatsapp_notification, "followup_created", {
+        "follow_up_id": fu.id,
+        "title": fu.title,
+        "record": fu.company_name or fu.contact_name,
+        "channel": fu.channel,
+        "due_at": fu.due_at.isoformat(),
+        "created_by": v.user.name or v.user.email,
+    })
     return {"item": _serialize(session, [fu], body.tz_offset)[0]}
 
 

@@ -10,7 +10,7 @@ def _utcnow():
 
 from typing import Optional, List
 from sqlmodel import SQLModel, Field, Relationship, create_engine, Session, JSON
-from sqlalchemy import Column, String, Index, DateTime, select, func, Text, UniqueConstraint, LargeBinary, text
+from sqlalchemy import Boolean, Column, String, Index, DateTime, select, func, Text, UniqueConstraint, LargeBinary, text
 from sqlalchemy.dialects.postgresql import JSONB
 import os
 from modules.runtime_env import load_local_env
@@ -1576,6 +1576,11 @@ class Contact(SQLModel, table=True):
     created_by: Optional[int] = Field(default=None, foreign_key="users.id", index=True)
     __tablename__ = "contacts"
     tenant_id: Optional[int] = Field(default=None, foreign_key="tenants.id", index=True)
+    hidden_from_tenant: bool = Field(
+        default=False,
+        exclude=True,
+        sa_column=Column(Boolean, nullable=False, default=False, server_default=text("false")),
+    )
     id: Optional[int] = Field(default=None, primary_key=True)
     first_name: str = Field(max_length=100)
     last_name: Optional[str] = Field(default=None, max_length=100)
@@ -1954,7 +1959,7 @@ def schema_fingerprint() -> str:
         tbl = SQLModel.metadata.tables[tname]
         cols = sorted((c.name, getattr(c.type, "length", None)) for c in tbl.columns)
         spec.append((tname, cols))
-    payload = _json.dumps({"rev": 2, "tables": spec}, separators=(",", ":")).encode("utf-8")
+    payload = _json.dumps({"rev": 3, "tables": spec}, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -2089,6 +2094,7 @@ def create_db_and_tables():
         "ALTER TABLE leads ADD COLUMN do_not_call BOOLEAN DEFAULT FALSE",
         "CREATE INDEX IF NOT EXISTS ix_leads_auto_call_status ON leads (auto_call_status)",
         "CREATE INDEX IF NOT EXISTS ix_leads_auto_called_at ON leads (auto_called_at)",
+        "ALTER TABLE contacts ADD COLUMN hidden_from_tenant BOOLEAN NOT NULL DEFAULT FALSE",
         # Tenant ownership for child tables that had none
         "ALTER TABLE inventory_suppliers ADD COLUMN tenant_id INTEGER REFERENCES tenants(id)",
         "ALTER TABLE rfq_responses ADD COLUMN tenant_id INTEGER REFERENCES tenants(id)",

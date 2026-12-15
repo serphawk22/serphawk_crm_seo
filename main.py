@@ -143,6 +143,7 @@ from pydantic import BaseModel
 from database import engine, SentEmail, EmailReply
 from sqlmodel import select
 from modules.tts_service import text_to_speech
+from modules.whatsapp import send_crm_whatsapp_notification
 
 
 class BulkDeleteRequest(BaseModel):
@@ -383,6 +384,11 @@ def _auto_assign_tenant_id(session, flush_context, instances):
                     raise HTTPException(status_code=403, detail="Only an Admin can assign another team member")
     tenant_id = current_tenant_id.get()
     if tenant_id is None:
+        if any(
+            isinstance(obj, Contact) and (obj.tenant_id is None or obj.tenant_id < 1)
+            for obj in session.new
+        ):
+            raise HTTPException(status_code=403, detail="Contact must belong to a company")
         return
 
     global_tables = [
@@ -13011,10 +13017,19 @@ def _in_report_range(value: Optional[datetime], start: date, end: date) -> bool:
     return bool(value and start <= value.date() <= end)
 
 
+def _require_contacts_tenant_id() -> int:
+    tenant_id = current_tenant_id.get()
+    if tenant_id is None or tenant_id < 1:
+        raise HTTPException(status_code=403, detail="Select a company to access contacts")
+    return tenant_id
+
+
 _CONTACTS_TAGS_CACHE: dict = {}   # tid -> (timestamp, list of tags)
 
 
 def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> List[dict]:
+    if tid is None or tid < 1:
+        raise HTTPException(status_code=403, detail="Select a company to access contacts")
     import time as _time
     now_ts = _time.time()
     cache_key = tid or 0
@@ -13029,7 +13044,7 @@ def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> Lis
             FROM (
                 SELECT json_array_elements_text(CASE WHEN json_typeof(tags) = 'array' THEN tags ELSE '[]'::json END) as tag 
                 FROM contacts 
-                WHERE tags IS NOT NULL
+                WHERE tags IS NOT NULL AND hidden_from_tenant IS FALSE
         """
         params = {}
         if tid:
@@ -13059,10 +13074,12 @@ def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> Lis
 
 
 def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dict:
+    if tid is None or tid < 1:
+        raise HTTPException(status_code=403, detail="Select a company to access contacts")
     from sqlalchemy import text
     try:
         p: dict = {}
-        where_clause = "WHERE tenant_id = :tid" if tid else ""
+        where_clause = "WHERE tenant_id = :tid AND hidden_from_tenant IS FALSE"
         if tid:
             p["tid"] = tid
 
@@ -13087,18 +13104,35 @@ def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dic
         assigned_cnt = int(agg_row[5] or 0) if agg_row else 0
         unassigned_cnt = total_contacts - assigned_cnt
 
-        m_sql = f"SELECT count(DISTINCT contact_id) FROM meetings WHERE contact_id IS NOT NULL {'AND tenant_id = :tid' if tid else ''}"
+        m_sql = """
+            SELECT count(DISTINCT m.contact_id)
+            FROM meetings m
+            JOIN contacts c ON c.id = m.contact_id
+            WHERE m.contact_id IS NOT NULL
+              AND m.tenant_id = :tid
+              AND c.tenant_id = :tid
+              AND c.hidden_from_tenant IS FALSE
+        """
         with_meetings_cnt = int(session.execute(text(m_sql), p).scalar() or 0)
 
-        fu_sql = f"SELECT count(DISTINCT contact_id) FROM follow_ups WHERE contact_id IS NOT NULL {'AND tenant_id = :tid' if tid else ''}"
+        fu_sql = """
+            SELECT count(DISTINCT f.contact_id)
+            FROM follow_ups f
+            JOIN contacts c ON c.id = f.contact_id
+            WHERE f.contact_id IS NOT NULL
+              AND f.tenant_id = :tid
+              AND c.tenant_id = :tid
+              AND c.hidden_from_tenant IS FALSE
+        """
         with_followups_cnt = int(session.execute(text(fu_sql), p).scalar() or 0)
 
         owner_sql = f"""
             SELECT c.owner_id, u.name, count(*) as cnt 
             FROM contacts c 
             LEFT JOIN users u ON u.id = c.owner_id 
-            {'WHERE c.tenant_id = :tid' if tid else ''}
-            {'AND' if tid else 'WHERE'} c.owner_id IS NOT NULL 
+            WHERE c.tenant_id = :tid
+              AND c.hidden_from_tenant IS FALSE
+              AND c.owner_id IS NOT NULL
             GROUP BY c.owner_id, u.name 
             ORDER BY cnt DESC 
             LIMIT 25
@@ -13424,7 +13458,7 @@ def reports_summary(
 @app.get("/reports/contacts")
 def reports_contacts(session: Session = Depends(get_session)):
     _require_roles(session, ["Admin", "SalesManager", "Sales", "Employee", "Admissions", "Demo"])
-    tid = current_tenant_id.get()
+    tid = _require_contacts_tenant_id()
     return _compute_contacts_report(session, tid)
 
 
@@ -15898,7 +15932,7 @@ def test_notification_email_endpoint(body: NotificationTestRequest, session: Ses
 
 
 @app.post("/leads")
-def create_lead(body: LeadCreateRequest, session: Session = Depends(get_session)):
+def create_lead(body: LeadCreateRequest, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     from modules import sales_access
     if sales_access.is_sales() and not body.owner_id:
         body.owner_id = current_salesperson_id.get()
@@ -16052,22 +16086,12 @@ def create_lead(body: LeadCreateRequest, session: Session = Depends(get_session)
     except Exception as ne:
         print("[CreateLead] Notification dispatch error:", ne)
 
-    # ── WHATSAPP NOTIFICATION (background thread so POST /leads returns immediately) ──
-    try:
-        _wa_lead_dict = lead.dict()
-        _wa_lead_id = lead.id
-        def _send_wa_bg():
-            try:
-                from modules.whatsapp import send_ai_polished_whatsapp_message
-                base_url = "https://crm-seo.allytechcourses.com"
-                send_ai_polished_whatsapp_message(
-                    "New Lead Added", _wa_lead_dict, f"{base_url}/leads/{_wa_lead_id}")
-            except Exception as e:
-                print("WhatsApp Error:", e)
-        import threading
-        threading.Thread(target=_send_wa_bg, daemon=True).start()
-    except Exception as e:
-        print("WhatsApp Error:", e)
+    background_tasks.add_task(send_crm_whatsapp_notification, "lead_added", {
+        "lead_id": lead.id,
+        "lead": lead.company_name,
+        "status": lead.status,
+        "source": lead.source,
+    })
 
     # ── ULTRA CHEAP LOW-COST PROMPT ON LEAD ADD (gpt-4o-mini, max 120 tokens, < $0.00003) ──
     try:
@@ -17395,7 +17419,7 @@ Return ONLY valid JSON matching exactly:
 
 
 @app.post("/leads/{lead_id}/convert")
-def convert_lead_to_client(lead_id: int, session: Session = Depends(get_session)):
+def convert_lead_to_client(lead_id: int, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     if not features.is_enabled(current_tenant_id.get(), "clients"):
         raise HTTPException(status_code=403, detail="The Clients module is not enabled for this company")
     lead = session.exec(select(Lead).where(Lead.id == lead_id).with_for_update()
@@ -17481,6 +17505,12 @@ def convert_lead_to_client(lead_id: int, session: Session = Depends(get_session)
         )
     except Exception as ce:
         print("[ConvertLead] Notification error:", ce)
+
+    background_tasks.add_task(send_crm_whatsapp_notification, "lead_converted", {
+        "lead_id": lead.id,
+        "lead": lead.company_name,
+        "client_id": client.id,
+    })
 
     return {"message": "Lead converted successfully", "client_id": client.id, "account_id": account.id}
 
@@ -17692,7 +17722,7 @@ _CONTACTS_STATS_CACHE: dict = {}  # tid -> (timestamp, stats)
 
 @app.get("/contacts/tags")
 def get_contact_tags(session: Session = Depends(get_session)):
-    tid = current_tenant_id.get()
+    tid = _require_contacts_tenant_id()
     tags = get_contact_tags_summary(session, tid)
     return {"tags": tags}
 
@@ -17732,10 +17762,8 @@ def get_contacts(
     client_id = client_id if isinstance(client_id, int) else None
     limit = limit if isinstance(limit, int) else None
 
-    query = select(Contact)
-    tid = current_tenant_id.get()
-    if tid:
-        query = query.where(Contact.tenant_id == tid)
+    tid = _require_contacts_tenant_id()
+    query = select(Contact).where(Contact.tenant_id == tid)
 
     if lead_id:
         linked_contact_ids = select(ContactLeadLink.contact_id).where(ContactLeadLink.lead_id == lead_id)
@@ -17962,9 +17990,14 @@ def get_contact_children(contact_id: int, session: Session = Depends(get_session
 
 
 @app.post("/contacts")
-def create_contact(body: ContactCreateRequest, session: Session = Depends(get_session)):
+def create_contact(
+    body: ContactCreateRequest,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+):
     contact_data = body.dict(exclude={"create_new_lead", "lead_ids", "client_ids", "role_at_company", "is_primary"})
     contact = Contact(**contact_data)
+    created_lead = None
     if contact.first_name and contact.last_name:
         contact.full_name = f"{contact.first_name} {contact.last_name}"
     elif contact.first_name:
@@ -17989,6 +18022,7 @@ def create_contact(body: ContactCreateRequest, session: Session = Depends(get_se
         )
         session.add(lead)
         session.flush()
+        created_lead = lead
         if lead.id not in lead_ids:
             lead_ids.append(lead.id)
 
@@ -18026,6 +18060,12 @@ def create_contact(body: ContactCreateRequest, session: Session = Depends(get_se
 
     session.commit()
     session.refresh(contact)
+    if created_lead:
+        background_tasks.add_task(send_crm_whatsapp_notification, "lead_added", {
+            "lead_id": created_lead.id,
+            "lead": created_lead.company_name,
+            "source": created_lead.source,
+        })
     enriched = _enrich_contacts([contact], session)
     return enriched[0] if enriched else contact
 
@@ -18282,7 +18322,12 @@ async def import_execute(
 
 
 @app.post("/leads/{lead_id}/followup")
-def add_lead_followup(lead_id: int, body: ClientFollowUpRequest, session: Session = Depends(get_session)):
+def add_lead_followup(
+    lead_id: int,
+    body: ClientFollowUpRequest,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+):
     lead = session.get(Lead, lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -18318,6 +18363,12 @@ def add_lead_followup(lead_id: int, body: ClientFollowUpRequest, session: Sessio
             session.add(client_research)
 
     session.commit()
+
+    background_tasks.add_task(send_crm_whatsapp_notification, "lead_followup_added", {
+        "lead_id": lead.id,
+        "lead": lead.company_name,
+        "follow_up": body.content,
+    })
 
     return {"success": True, "message": "Follow-up added to lead."}
 
@@ -18621,7 +18672,7 @@ def list_meetings(
 
 
 @app.post("/meetings")
-def create_meeting(body: MeetingCreateRequest, session: Session = Depends(get_session)):
+def create_meeting(body: MeetingCreateRequest, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     data = body.model_dump()
     if data.get("timezone"):
         try:
@@ -18820,14 +18871,15 @@ def create_meeting(body: MeetingCreateRequest, session: Session = Depends(get_se
             print("Failed to send meeting invite email:", e)
             session.rollback()
 
-    # ── WHATSAPP NOTIFICATION ──
-    try:
-        from modules.whatsapp import send_ai_polished_whatsapp_message
-        base_url = "https://crm-seo.allytechcourses.com"
-        send_ai_polished_whatsapp_message(
-            "New Meeting Scheduled", _meeting_dict(m, session), f"{base_url}/meetings")
-    except Exception as e:
-        print("WhatsApp Error:", e)
+    meeting_details = _meeting_dict(m, session)
+    background_tasks.add_task(send_crm_whatsapp_notification, "meeting_scheduled", {
+        "meeting_id": m.id,
+        "title": m.title,
+        "meeting_type": m.meeting_type,
+        "scheduled_at": _meeting_time_label(m),
+        "lead": meeting_details["lead_name"],
+        "client": meeting_details["client_name"],
+    })
 
     # ── EMAIL NOTIFICATION TO CONFIGURED NOTIFICATION RECEIVERS ──
     try:
@@ -18861,7 +18913,7 @@ def create_meeting(body: MeetingCreateRequest, session: Session = Depends(get_se
     except Exception as ne:
         print("[CreateMeeting] Notification dispatch error:", ne)
 
-    return {"meeting": _meeting_dict(m, session)}
+    return {"meeting": meeting_details}
 
 
 # ─── MEETING REMINDERS & POST-MEETING OUTCOME REVIEW ─────────────────────
@@ -24113,7 +24165,11 @@ def revoke_api_key(key_id: int, session: Session = Depends(get_session)):
 
 
 @app.post("/import/leads/csv")
-async def import_leads_csv(file: UploadFile = File(...), session: Session = Depends(get_session)):
+async def import_leads_csv(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+):
     content = await file.read()
     try:
         decoded = content.decode("utf-8-sig")
@@ -24167,6 +24223,11 @@ async def import_leads_csv(file: UploadFile = File(...), session: Session = Depe
             errors.append(f"Row {i+2}: {str(e)}")
 
     session.commit()
+    if created:
+        background_tasks.add_task(send_crm_whatsapp_notification, "leads_imported", {
+            "count": created,
+            "source": "CSV import",
+        })
     return {"created": created, "skipped": skipped, "errors": errors}
 
 

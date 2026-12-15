@@ -37,7 +37,12 @@ export default function CompanyBoundary({ children }: { children: React.ReactNod
           window.dispatchEvent(new CustomEvent("company-brand", { detail: data }));
         }
       })
-      .catch(() => setError(true));
+      .catch(() => {
+        const isLocalDevelopment = process.env.NODE_ENV !== "production" &&
+          (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+        if (isLocalDevelopment) setBrand({ company: false });
+        else setError(true);
+      });
   }, [enabled]);
 
   if (!enabled) return <>{children}</>;
