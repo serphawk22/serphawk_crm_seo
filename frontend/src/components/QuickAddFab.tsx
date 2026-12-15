@@ -1,14 +1,17 @@
 "use client";
 import React, { useState } from 'react';
-import { Plus, Users, UserPlus, CheckSquare, Calendar, X } from 'lucide-react';
+import { Plus, Users, UserPlus, CheckSquare, Calendar, Contact, GraduationCap, UserCog } from 'lucide-react';
 import { useRole } from '@/context/RoleContext';
+import { useTenantConfig } from '@/context/TenantConfigContext';
 import { useRouter, usePathname } from 'next/navigation';
 
 export default function QuickAddFab() {
   const [isOpen, setIsOpen] = useState(false);
   const { role } = useRole();
+  const { hasFeature } = useTenantConfig();
   const router = useRouter();
   const pathname = usePathname();
+  const isInstitute = hasFeature("institute");
 
   // Hide on public pages or for Client/Supplier
   if (!role || role === 'Client' || role === 'Supplier' || pathname?.startsWith('/login') || pathname?.startsWith('/demo_showcase')) {
@@ -17,17 +20,43 @@ export default function QuickAddFab() {
 
   const actions = [];
 
-  if (['Admin', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
-    actions.push({ icon: <UserPlus className="w-4 h-4" />, label: 'New Lead', route: '/leads?action=add', color: 'bg-emerald-500' });
-    actions.push({ icon: <Users className="w-4 h-4" />, label: 'New Client', route: '/clients?action=add', color: 'bg-blue-500' });
-  }
+  if (isInstitute) {
+    if (['Admin', 'Admissions', 'SalesManager', 'Sales', 'Employee', 'Demo'].includes(role)) {
+      actions.push({ icon: <GraduationCap className="w-4 h-4" />, label: 'Add Student', route: '/students?action=add', color: 'bg-teal-600' });
+      actions.push({ icon: <UserCog className="w-4 h-4" />, label: 'Add Instructor', route: '/instructors?action=add', color: 'bg-amber-600' });
+    }
+    if (['Admin', 'Admissions', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
+      if (hasFeature("leads")) {
+        actions.push({ icon: <UserPlus className="w-4 h-4" />, label: 'New Lead', route: '/leads?action=add', color: 'bg-emerald-500' });
+      }
+      if (hasFeature("contacts")) {
+        actions.push({ icon: <Contact className="w-4 h-4" />, label: 'New Contact', route: '/contacts?action=add', color: 'bg-indigo-500' });
+      }
+      if (hasFeature("clients")) {
+        actions.push({ icon: <Users className="w-4 h-4" />, label: 'New Client', route: '/clients?action=add', color: 'bg-blue-500' });
+      }
+    }
 
-  if (['Admin', 'Employee', 'ProjectMember', 'Developer', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
-    actions.push({ icon: <CheckSquare className="w-4 h-4" />, label: 'New Task', route: '/tasks?action=add', color: 'bg-violet-500' });
-  }
+    if (['Admin', 'Admissions', 'Employee', 'ProjectMember', 'Developer', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
+      actions.push({ icon: <CheckSquare className="w-4 h-4" />, label: 'New Task', route: '/tasks?action=add', color: 'bg-violet-500' });
+    }
 
-  if (['Admin', 'SalesManager', 'Sales', 'Employee', 'Demo'].includes(role)) {
-    actions.push({ icon: <Calendar className="w-4 h-4" />, label: 'New Meeting', route: '/meetings?action=add', color: 'bg-orange-500' });
+    if (hasFeature("meetings") && ['Admin', 'Admissions', 'SalesManager', 'Sales', 'Employee', 'Demo'].includes(role)) {
+      actions.push({ icon: <Calendar className="w-4 h-4" />, label: 'New Meeting', route: '/meetings?action=add', color: 'bg-orange-500' });
+    }
+  } else {
+    if (['Admin', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
+      actions.push({ icon: <UserPlus className="w-4 h-4" />, label: 'New Lead', route: '/leads?action=add', color: 'bg-emerald-500' });
+      actions.push({ icon: <Users className="w-4 h-4" />, label: 'New Client', route: '/clients?action=add', color: 'bg-blue-500' });
+    }
+
+    if (['Admin', 'Employee', 'ProjectMember', 'Developer', 'SalesManager', 'Sales', 'Demo'].includes(role)) {
+      actions.push({ icon: <CheckSquare className="w-4 h-4" />, label: 'New Task', route: '/tasks?action=add', color: 'bg-violet-500' });
+    }
+
+    if (['Admin', 'SalesManager', 'Sales', 'Employee', 'Demo'].includes(role)) {
+      actions.push({ icon: <Calendar className="w-4 h-4" />, label: 'New Meeting', route: '/meetings?action=add', color: 'bg-orange-500' });
+    }
   }
 
   if (actions.length === 0) {

@@ -369,6 +369,8 @@ def _auto_assign_tenant_id(session, flush_context, instances):
                 field = "assignedEmployeeId" if isinstance(obj, ClientProfile) else "assigned_to" if isinstance(obj, (CallLog, ScheduledCall)) else "owner_id"
                 if not getattr(obj, field):
                     setattr(obj, field, str(actor[0]) if field == "assigned_to" else actor[0])
+            elif actor[1] == "Admissions" and isinstance(obj, Contact) and not obj.owner_id:
+                obj.owner_id = actor[0]
     if sales_access.is_sales():
         from sqlalchemy import inspect
         for obj in session.new.union(session.dirty):
@@ -3746,6 +3748,7 @@ def login(body: LoginRequest, session: Session = Depends(get_session)):
         raise HTTPException(status_code=403, detail="This account has been switched off. Contact your administrator.")
     check_user(user, login=True)
     result = _user_dict(user)
+    result["is_institute"] = bool(user.tenant_id and features.is_enabled(user.tenant_id, "institute"))
     if user.role == "Client":
         cp = session.exec(select(ClientProfile).where(
             ClientProfile.userId == user.id)).first()
@@ -3909,6 +3912,7 @@ def _verify_google_access_token(access_token: str) -> dict:
 
 def _build_auth_response_for_user(user: User, session: Session, is_new_user: bool = False) -> dict:
     result = _user_dict(user)
+    result["is_institute"] = bool(user.tenant_id and features.is_enabled(user.tenant_id, "institute"))
     if user.role == "Client":
         cp = session.exec(select(ClientProfile).where(
             ClientProfile.userId == user.id)).first()
@@ -4127,7 +4131,9 @@ def get_current_user_profile(session: Session = Depends(get_session)):
     user = session.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"user": _user_dict(user)}
+    me = _user_dict(user)
+    me["is_institute"] = bool(user.tenant_id and features.is_enabled(user.tenant_id, "institute"))
+    return {"user": me}
 
 
 class UserUpdateMe(BaseModel):
@@ -17977,6 +17983,7 @@ def create_contact(body: ContactCreateRequest, session: Session = Depends(get_se
             company_name=contact.full_name,
             email=contact.email,
             phone=contact.mobile_number,
+            notes=contact.notes,
             status="New",
             source="Contact Form"
         )

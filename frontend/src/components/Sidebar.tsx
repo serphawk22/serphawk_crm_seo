@@ -185,7 +185,7 @@ const defaultSidebarSections: SidebarSection[] = [
       { id: "item-students", name: "Students", icon: "GraduationCap", href: "/students", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-courses", name: "Courses", icon: "BookOpen", href: "/courses", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-batches", name: "Batches", icon: "Users", href: "/batches", roles: ["Admin", "Employee", "Instructor", "SalesManager", "Sales", "Admissions", "Demo"] },
-      { id: "item-instructors", name: "Instructors", icon: "Users", href: "/instructors", roles: ["Admin", "Employee", "Demo"] },
+      { id: "item-instructors", name: "Instructors", icon: "Users", href: "/instructors", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-enrollments", name: "Enrollments & Fees", icon: "FileText", href: "/enrollments", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-schedule", name: "Important Dates", icon: "CalendarClock", href: "/schedule", roles: ["Admin", "Employee", "SalesManager", "Sales", "Admissions", "Demo"] },
       { id: "item-institute-analytics", name: "My Analytics", icon: "BarChart2", href: "/institute-analytics", roles: ["Admin", "Demo"] },

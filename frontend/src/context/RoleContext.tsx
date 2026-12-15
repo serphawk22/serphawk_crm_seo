@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import { useRouter, usePathname } from 'next/navigation';
 import { API_BASE_URL } from '@/config';
 import { isInternalApi } from '@/lib/apiRequest';
-import { isPublicPage, loginError } from '@/lib/authRoutes';
+import { isPublicPage, loginError, postAuthDestination } from '@/lib/authRoutes';
 import { useCompanyBrand } from '@/components/CompanyBoundary';
 
 export type Role = 'SuperAdmin' | 'Admin' | 'Employee' | 'Client' | 'Intern' | 'SalesManager' | 'Supplier' | 'Demo' | 'ProjectMember' | 'Developer' | 'Student' | 'Instructor' | 'Sales' | 'Admissions';
@@ -17,6 +17,7 @@ interface User {
   role: Role;
   client_id?: number;
   tenant_id?: number | null;
+  is_institute?: boolean;
 }
 
 interface RoleContextType {
@@ -181,17 +182,7 @@ export function RoleProvider({ children }: { children: ReactNode }) {
       } else if (!isAuthenticated && !isPublicPage(pathname)) {
         router.replace('/login');
       } else if (isAuthenticated && (pathname === '/login' || pathname === '/signup' || pathname === '/register')) {
-        if (user?.role === 'Supplier') {
-          router.replace('/supplier');
-        } else if (user?.role === 'SalesManager') {
-          router.replace('/clients');
-        } else if (user?.role === 'Student') {
-          router.replace('/learning');
-        } else if (user?.role === 'Instructor') {
-          router.replace('/teaching');
-        } else {
-          router.replace('/');
-        }
+        router.replace(postAuthDestination(user?.role, false, Boolean(user?.is_institute)));
       }
     }
   }, [isAuthenticated, pathname, loading, router, user?.role, company]);

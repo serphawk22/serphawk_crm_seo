@@ -4,7 +4,7 @@ import AdmissionsTeamForm from "@/components/AdmissionsTeamForm";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, FileText, GraduationCap, Loader2, RefreshCw, Wallet, Download, ExternalLink, BookOpen, Layers, Clock } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileText, GraduationCap, Loader2, RefreshCw, Wallet, Download, ExternalLink, BookOpen, Layers, Clock, UserPlus, UserCog } from "lucide-react";
 import { jsPDF } from "jspdf";
 import { useTenantConfig } from "@/context/TenantConfigContext";
 import { API_BASE_URL } from "@/config";
@@ -73,7 +73,7 @@ function errorText(data: unknown, fallback: string): string {
 }
 
 export default function AdmissionsPage() {
-  const { settings } = useTenantConfig();
+  const { settings, hasFeature } = useTenantConfig();
   const currency = settings.default_currency || "USD";
   const money = (value: number) => new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 0 }).format(value || 0);
   const { role, user } = useRole();
@@ -416,6 +416,29 @@ export default function AdmissionsPage() {
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Assign converted students, issue invoices, and record course payments.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href="/students?action=add"
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors"
+          >
+            <GraduationCap className="h-4 w-4" />
+            + Add Student
+          </Link>
+          <Link
+            href="/instructors?action=add"
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors"
+          >
+            <UserCog className="h-4 w-4" />
+            + Add Instructor
+          </Link>
+          {hasFeature("contacts") && (
+            <Link
+              href="/contacts?action=add"
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors"
+            >
+              <UserPlus className="h-4 w-4" />
+              Add Contact
+            </Link>
+          )}
           {canManageTeam && (
             <button
               type="button"

@@ -401,7 +401,7 @@ export default function ConfigureDrawer({ tenant, onClose, presets, catalog, reg
                       ...prev,
                       institute: enabled,
                       dashboard_b2c: enabled,
-                      ...(enabled ? { reports: true } : {})
+                      ...(enabled ? { reports: true, contacts: true } : {})
                     }));
                   }}
                 />

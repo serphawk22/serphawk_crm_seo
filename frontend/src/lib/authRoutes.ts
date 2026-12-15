@@ -52,10 +52,10 @@ export function loginError(detail: unknown, fallback: string) {
   return { wrongCompany: false, message: typeof detail === "string" ? detail : fallback };
 }
 
-export function postAuthDestination(role?: string | null, isNewUser?: boolean) {
+export function postAuthDestination(role?: string | null, isNewUser?: boolean, isInstitute?: boolean) {
   if (isNewUser) return "/onboarding";
   if (role === "Supplier") return "/supplier";
-  if (role === "SalesManager") return "/clients";
+  if (role === "SalesManager") return isInstitute ? "/" : "/clients";
   if (role === "Student") return "/learning";
   if (role === "Instructor") return "/teaching";
   return "/";

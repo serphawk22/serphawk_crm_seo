@@ -22,6 +22,10 @@ assert.equal(routes.isPublicPage('/demo_showcase_missing'), false);
 assert.equal(routes.requiresRedirectGoogleSso('approach.crm.serphawk.in'), true);
 assert.equal(routes.requiresRedirectGoogleSso('crm.serphawk.in'), false);
 assert.equal(routes.requiresRedirectGoogleSso('other.approach.crm.serphawk.in'), false);
+assert.equal(routes.postAuthDestination('SalesManager', false, false), '/clients');
+assert.equal(routes.postAuthDestination('SalesManager', false, true), '/');
+assert.equal(routes.postAuthDestination('Sales', false, true), '/');
+assert.equal(routes.postAuthDestination('Admissions', false, true), '/');
 
 const response = { success: false, ...routes.loginError({ code: 'wrong_company' }, 'Invalid credentials') };
 const state = [], effects = [], navigation = [], timers = [];

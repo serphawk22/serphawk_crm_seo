@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import FeatureAccessNotice from "@/components/FeatureAccessNotice";
 import { useRole } from "@/context/RoleContext";
@@ -12,10 +12,25 @@ import { isPlatformManagementPage, moduleForPath, moduleLabel } from "@/lib/modu
  *  itself (typed, bookmarked, linked from elsewhere) lead to a clear message instead of the working page. */
 export default function ModuleGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { role, isAuthenticated } = useRole();
   const { loaded, features, refresh } = useTenantConfig();
   const key = moduleForPath(pathname);
   const platformManagement = role === 'SuperAdmin' && isPlatformManagementPage(pathname);
+  const redirectInstituteClientToDashboard =
+    loaded &&
+    isAuthenticated &&
+    pathname === "/clients" &&
+    features.clients === false &&
+    features.institute === true &&
+    features.dashboard_b2c === true &&
+    ["SalesManager", "Sales", "Admissions", "Admin", "Demo"].includes(role || "");
+
+  useEffect(() => {
+    if (redirectInstituteClientToDashboard) {
+      router.replace("/dashboard-b2c");
+    }
+  }, [redirectInstituteClientToDashboard, router]);
 
   // If the company's settings cannot be read, fail open (as the menu does) instead of waiting forever.
   const [gaveUp, setGaveUp] = useState(false);
@@ -51,6 +66,7 @@ export default function ModuleGate({ children }: { children: ReactNode }) {
       <div className="flex justify-center py-24"><Loader2 className="animate-spin text-slate-400" /></div>
     );
   }
+  if (redirectInstituteClientToDashboard) return null;
   if (features[key] !== false) return <>{children}</>;
 
   return <FeatureAccessNotice key={`module:${key}`} kind="module" feature={moduleLabel(key)} />;

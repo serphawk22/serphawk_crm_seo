@@ -219,7 +219,8 @@ export default function HomePage() {
   const router = useRouter();
   const { loaded, features } = useTenantConfig();
   const pathname = usePathname();
-  const home = role === "Admissions" ? (features.institute === false ? "none" : "admissions")
+  const home = role === "Admissions"
+    ? (features.institute === false ? "none" : features.dashboard_b2c === true ? "dashboard_b2c" : "admissions")
     : pathname === "/legacy-command-center" ? "dashboard" : homeModule(role, features);
 
   useEffect(() => {

@@ -2,8 +2,11 @@
 
 import { API_BASE_URL } from "@/config";
 import { useLanguage } from "@/context/LanguageContext";
-import React, { useState, useEffect, useRef } from "react";
+import { useRole } from "@/context/RoleContext";
+import { useTenantConfig } from "@/context/TenantConfigContext";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search, Plus, Users as UsersIcon, Mail, Phone,
@@ -346,12 +349,18 @@ const ContactRow = ({
   );
 };
 
-export default function ContactsPage() {
+function ContactsPageContent() {
   const { t, language } = useLanguage();
+  const { role, user } = useRole();
+  const { hasFeature } = useTenantConfig();
+  const searchParams = useSearchParams();
+  const isInstitute = hasFeature("institute");
+  const canAssignOwner = ["Admin", "SuperAdmin", "Admissions", "Demo"].includes(role || "");
   const [contacts, setContacts] = useState<any[]>([]);
   const [allFlatContacts, setAllFlatContacts] = useState<any[]>([]);
   const [leadsList, setLeadsList] = useState<any[]>([]);
   const [clientsList, setClientsList] = useState<any[]>([]);
+  const [coursesList, setCoursesList] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -428,8 +437,12 @@ export default function ContactsPage() {
     last_name: "",
     email: "",
     mobile_number: "",
+    alternate_number: "",
     designation: "",
     department: "",
+    notes: "",
+    owner_id: "" as number | "",
+    create_new_lead: false,
     linkedin_url: "",
     twitter_url: "",
     parent_contact_id: null,
@@ -443,6 +456,20 @@ export default function ContactsPage() {
     fetchUsers();
     fetchTagsList();
   }, []);
+
+  useEffect(() => {
+    const tagParam = searchParams?.get("tag");
+    if (tagParam) {
+      setSelectedTags([tagParam]);
+    }
+    if (searchParams?.get("action") === "add") {
+      setForm(emptyForm);
+      setShowModal(true);
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/contacts");
+      }
+    }
+  }, [searchParams]);
 
   const fetchTagsList = async () => {
     try {
@@ -478,23 +505,28 @@ export default function ContactsPage() {
   const fetchAuxiliaryData = async () => {
     try {
       auxiliaryLoaded.current = true;
-      const [leadsRes, clientsRes, flatRes] = await Promise.allSettled([
-        fetch(`${API_BASE_URL}/leads`, { headers: getAuthHeaders() }),
-        fetch(`${API_BASE_URL}/clients`, { headers: getAuthHeaders() }),
-        fetch(`${API_BASE_URL}/contacts?flat=true`, { headers: getAuthHeaders() })
+      const [leadsRes, clientsRes, flatRes, coursesRes] = await Promise.allSettled([
+        hasFeature("leads") ? fetch(`${API_BASE_URL}/leads`, { headers: getAuthHeaders() }) : Promise.resolve(null),
+        hasFeature("clients") ? fetch(`${API_BASE_URL}/clients`, { headers: getAuthHeaders() }) : Promise.resolve(null),
+        fetch(`${API_BASE_URL}/contacts?flat=true`, { headers: getAuthHeaders() }),
+        isInstitute ? fetch(`${API_BASE_URL}/courses`, { headers: getAuthHeaders() }) : Promise.resolve(null),
       ]);
 
-      if (leadsRes.status === "fulfilled" && leadsRes.value.ok) {
+      if (leadsRes.status === "fulfilled" && leadsRes.value && leadsRes.value.ok) {
         const d = await leadsRes.value.json();
         setLeadsList(Array.isArray(d) ? d : d.leads || []);
       }
-      if (clientsRes.status === "fulfilled" && clientsRes.value.ok) {
+      if (clientsRes.status === "fulfilled" && clientsRes.value && clientsRes.value.ok) {
         const d = await clientsRes.value.json();
         setClientsList(Array.isArray(d) ? d : d.clients || []);
       }
-      if (flatRes.status === "fulfilled" && flatRes.value.ok) {
+      if (flatRes.status === "fulfilled" && flatRes.value && flatRes.value.ok) {
         const d = await flatRes.value.json();
         setAllFlatContacts(Array.isArray(d) ? d : d.contacts || []);
+      }
+      if (coursesRes.status === "fulfilled" && coursesRes.value && coursesRes.value.ok) {
+        const d = await coursesRes.value.json();
+        setCoursesList(Array.isArray(d) ? d : d.courses || []);
       }
     } catch (e) {
       console.error("Aux data fetch error:", e);
@@ -835,8 +867,12 @@ export default function ContactsPage() {
       last_name: lastName,
       email: contact.email || "",
       mobile_number: contact.mobile_number || "",
+      alternate_number: contact.alternate_number || "",
       designation: contact.designation || "",
       department: contact.department || "",
+      notes: contact.notes || "",
+      owner_id: contact.owner_id || "",
+      create_new_lead: false,
       linkedin_url: contact.linkedin_url || "",
       twitter_url: contact.twitter_url || "",
       parent_contact_id: contact.parent_contact_id || null,
@@ -895,7 +931,7 @@ export default function ContactsPage() {
     if (!form.first_name.trim()) return;
     setSaving(true);
 
-    const payload = {
+    const payload: Record<string, any> = {
       first_name: form.first_name.trim(),
       last_name: form.last_name.trim() || undefined,
       email: form.email.trim() || undefined,
@@ -912,6 +948,21 @@ export default function ContactsPage() {
       role_at_company: form.designation.trim() || undefined,
       is_primary: form.is_primary
     };
+
+    if (isInstitute) {
+      if (form.alternate_number?.trim()) {
+        payload.alternate_number = form.alternate_number.trim();
+      }
+      if (form.notes?.trim()) {
+        payload.notes = form.notes.trim();
+      }
+      if (!form.id && form.create_new_lead && hasFeature("leads")) {
+        payload.create_new_lead = true;
+      }
+      if (canAssignOwner && form.owner_id) {
+        payload.owner_id = Number(form.owner_id);
+      }
+    }
 
     try {
       const method = form.id ? "PUT" : "POST";
@@ -948,17 +999,21 @@ export default function ContactsPage() {
           </div>
           <div>
             <h1 className="text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">{t("contacts.title")}</h1>
-            <p className="text-[11px] text-slate-400 dark:text-zinc-500 leading-none mt-0.5 truncate">{t("contacts.subtitle")}</p>
+            <p className="text-[11px] text-slate-400 dark:text-zinc-500 leading-none mt-0.5 truncate">
+              {isInstitute ? "Manage student, parent, and admissions enquiry contacts" : t("contacts.subtitle")}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/import?target=contacts"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-2xs transition-colors shrink-0 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-blue-500" />
-            <span>Import Contacts</span>
-          </Link>
+          {(!isInstitute || role !== "Admissions") && (
+            <Link
+              href="/import?target=contacts"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-blue-500 hover:text-blue-600 shadow-2xs transition-colors shrink-0 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-500" />
+              <span>Import Contacts</span>
+            </Link>
+          )}
           <button
             onClick={() => { setForm(emptyForm); setShowModal(true); }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors shrink-0 cursor-pointer"
@@ -2164,9 +2219,16 @@ export default function ContactsPage() {
               className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl max-w-lg w-full shadow-2xl my-8 overflow-hidden flex flex-col max-h-[90vh]"
             >
               <div className="p-4 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between bg-slate-50/50 dark:bg-zinc-900/50 sticky top-0 z-10">
-                <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-                  {form.id ? t("contacts.edit_contact") : form.parent_contact_id ? t("contacts.add_sub_contact") : t("contacts.add_new_contact")}
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">
+                    {form.id ? t("contacts.edit_contact") : form.parent_contact_id ? t("contacts.add_sub_contact") : t("contacts.add_new_contact")}
+                  </h3>
+                  {isInstitute && role && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+                      {role === "Admissions" ? "Administrator" : role === "Sales" || role === "SalesManager" ? "Salesperson" : role}
+                    </span>
+                  )}
+                </div>
                 <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200">
                   <X className="w-4 h-4" />
                 </button>
@@ -2176,12 +2238,12 @@ export default function ContactsPage() {
                 {/* Names */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.first_name")} *</label>
-                    <input type="text" value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="e.g. John" required />
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.first_name")}</label>
+                    <input type="text" value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder={isInstitute ? "e.g. Aarav" : "e.g. John"} required />
                   </div>
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.last_name")}</label>
-                    <input type="text" value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="e.g. Doe" />
+                    <input type="text" value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder={isInstitute ? "e.g. Sharma" : "e.g. Doe"} />
                   </div>
                 </div>
 
@@ -2189,35 +2251,116 @@ export default function ContactsPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.email")}</label>
-                    <input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="john@example.com" />
+                    <input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder={isInstitute ? "aarav@example.com" : "john@example.com"} />
                   </div>
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.mobile_number")}</label>
-                    <input type="tel" value={form.mobile_number} onChange={e => setForm({ ...form, mobile_number: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="+1 234 567 890" />
+                    <input type="tel" value={form.mobile_number} onChange={e => setForm({ ...form, mobile_number: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder={isInstitute ? "+91 98765 43210" : "+1 234 567 890"} />
                   </div>
                 </div>
 
-                {/* Designation & Department */}
+                {isInstitute && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">Alternate / Parent Number</label>
+                      <input type="tel" value={form.alternate_number || ""} onChange={e => setForm({ ...form, alternate_number: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="+91 98765 00000" />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">Assigned Owner</label>
+                      {canAssignOwner ? (
+                        <select
+                          value={form.owner_id || ""}
+                          onChange={e => setForm({ ...form, owner_id: e.target.value ? Number(e.target.value) : "" })}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                        >
+                          <option value="">{role === "Admissions" ? `Me (${user?.name || "Administrator"})` : "Unassigned"}</option>
+                          {usersList
+                            .filter((u: any) => !["Student", "Instructor", "Client", "Supplier"].includes(u.role || ""))
+                            .map((u: any) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name || u.email} ({u.role === "Admissions" ? "Administrator" : u.role === "Sales" ? "Salesperson" : u.role})
+                              </option>
+                            ))}
+                        </select>
+                      ) : (
+                        <div className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 text-xs text-slate-600 dark:text-zinc-300 truncate">
+                          Assigned to {user?.name || "you"}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Designation & Department / Institute Role & Course Interest */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.designation")}</label>
-                    <input type="text" value={form.designation} onChange={e => setForm({ ...form, designation: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="e.g. VP of Sales" />
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">
+                      {isInstitute ? "Contact Role / Relation" : t("contacts.designation")}
+                    </label>
+                    <input
+                      type="text"
+                      list={isInstitute ? "institute-contact-roles" : undefined}
+                      value={form.designation}
+                      onChange={e => setForm({ ...form, designation: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                      placeholder={isInstitute ? "e.g. Prospective Student / Parent" : "e.g. VP of Sales"}
+                    />
+                    {isInstitute && (
+                      <datalist id="institute-contact-roles">
+                        <option value="Prospective Student" />
+                        <option value="Parent / Guardian" />
+                        <option value="Enrolled Student" />
+                        <option value="Working Professional" />
+                        <option value="Corporate Training Coordinator" />
+                      </datalist>
+                    )}
                   </div>
                   <div>
-                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.department")}</label>
-                    <input type="text" value={form.department} onChange={e => setForm({ ...form, department: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="e.g. Executive" />
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">
+                      {isInstitute ? "Course / Program Interest" : t("contacts.department")}
+                    </label>
+                    <input
+                      type="text"
+                      list={isInstitute ? "institute-course-options" : undefined}
+                      value={form.department}
+                      onChange={e => setForm({ ...form, department: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                      placeholder={isInstitute ? "e.g. Supply Chain Management" : "e.g. Executive"}
+                    />
+                    {isInstitute && coursesList.length > 0 && (
+                      <datalist id="institute-course-options">
+                        {coursesList.map((course: any) => (
+                          <option key={course.id} value={course.title || course.name || ""} />
+                        ))}
+                      </datalist>
+                    )}
                   </div>
                 </div>
+
+                {isInstitute && (
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">Notes / Enquiry Details</label>
+                    <textarea
+                      rows={2}
+                      value={form.notes || ""}
+                      onChange={e => setForm({ ...form, notes: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white resize-none"
+                      placeholder="Batch timing preference, background, or admissions/sales notes..."
+                    />
+                  </div>
+                )}
 
                 {/* Parent Contact Picker */}
                 <div>
-                  <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.reports_to")}</label>
+                  <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">
+                    {isInstitute ? "Parent / Guardian Contact" : t("contacts.parent_contact")}
+                  </label>
                   <select
                     value={form.parent_contact_id || ""}
                     onChange={e => setForm({ ...form, parent_contact_id: e.target.value ? Number(e.target.value) : null })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
                   >
-                    <option value="">{t("contacts.none_root_contact")}</option>
+                    <option value="">{isInstitute ? "None (Primary Contact)" : t("contacts.none_root")}</option>
                     {allFlatContacts.filter(c => c.id !== form.id).map(c => (
                       <option key={c.id} value={c.id}>
                         {c.full_name || `${c.first_name || ""} ${c.last_name || ""}`} {c.designation ? `(${c.designation})` : ""}
@@ -2227,68 +2370,85 @@ export default function ContactsPage() {
                 </div>
 
                 {/* Connect to Leads (Many-to-Many) */}
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-blue-500" />
-                    <span>{language === 'es' ? 'Vincular a Leads' : 'Connect to Leads'}</span>
-                  </label>
-                  <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-700 p-2 bg-slate-50/50 dark:bg-zinc-950/40 space-y-1">
-                    {leadsList.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-1 text-center">No leads available</p>
-                    ) : (
-                      leadsList.map((ld: any) => {
-                        const isSelected = form.lead_ids.includes(ld.id);
-                        const label = ld.company_name || ld.name || `Lead #${ld.id}`;
-                        return (
-                          <div
-                            key={ld.id}
-                            onClick={() => toggleLeadSelection(ld.id)}
-                            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                              isSelected
-                                ? "bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-200 font-bold"
-                                : "hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300"
-                            }`}
-                          >
-                            <span className="truncate">{label}</span>
-                            {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
-                          </div>
-                        );
-                      })
-                    )}
+                {(!isInstitute || hasFeature("leads")) && (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
+                        <Building2 className="w-3.5 h-3.5 text-blue-500" />
+                        <span>{language === 'es' ? 'Vincular a Leads' : 'Connect to Leads'}</span>
+                      </label>
+                      {isInstitute && !form.id && hasFeature("leads") && (
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={!!form.create_new_lead}
+                            onChange={e => setForm({ ...form, create_new_lead: e.target.checked })}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>Also create as a new Lead</span>
+                        </label>
+                      )}
+                    </div>
+                    <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-700 p-2 bg-slate-50/50 dark:bg-zinc-950/40 space-y-1">
+                      {leadsList.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-1 text-center">No leads available</p>
+                      ) : (
+                        leadsList.map((ld: any) => {
+                          const isSelected = form.lead_ids.includes(ld.id);
+                          const label = ld.company_name || ld.name || `Lead #${ld.id}`;
+                          return (
+                            <div
+                              key={ld.id}
+                              onClick={() => toggleLeadSelection(ld.id)}
+                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-200 font-bold"
+                                  : "hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300"
+                              }`}
+                            >
+                              <span className="truncate">{label}</span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Connect to Clients / Accounts (Many-to-Many) */}
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                    <Briefcase className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>{language === 'es' ? 'Vincular a Clientes / Cuentas' : 'Connect to Clients / Accounts'}</span>
-                  </label>
-                  <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-700 p-2 bg-slate-50/50 dark:bg-zinc-950/40 space-y-1">
-                    {clientsList.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-1 text-center">No clients available</p>
-                    ) : (
-                      clientsList.map((cl: any) => {
-                        const isSelected = form.client_ids.includes(cl.id);
-                        const label = cl.companyName || cl.projectName || `Client #${cl.id}`;
-                        return (
-                          <div
-                            key={cl.id}
-                            onClick={() => toggleClientSelection(cl.id)}
-                            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                              isSelected
-                                ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 font-bold"
-                                : "hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300"
-                            }`}
-                          >
-                            <span className="truncate">{label}</span>
-                            {isSelected && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                          </div>
-                        );
-                      })
-                    )}
+                {(!isInstitute || hasFeature("clients")) && (
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>{language === 'es' ? 'Vincular a Clientes / Cuentas' : 'Connect to Clients / Accounts'}</span>
+                    </label>
+                    <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 dark:border-zinc-700 p-2 bg-slate-50/50 dark:bg-zinc-950/40 space-y-1">
+                      {clientsList.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-1 text-center">No clients available</p>
+                      ) : (
+                        clientsList.map((cl: any) => {
+                          const isSelected = form.client_ids.includes(cl.id);
+                          const label = cl.companyName || cl.projectName || `Client #${cl.id}`;
+                          return (
+                            <div
+                              key={cl.id}
+                              onClick={() => toggleClientSelection(cl.id)}
+                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 font-bold"
+                                  : "hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300"
+                              }`}
+                            >
+                              <span className="truncate">{label}</span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Primary Contact Toggle */}
                 {(form.lead_ids.length > 0 || form.client_ids.length > 0) && (
@@ -2301,7 +2461,7 @@ export default function ContactsPage() {
                       className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                     />
                     <label htmlFor="form_is_primary" className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                      {language === 'es' ? 'Marcar como contacto principal para estas cuentas' : 'Mark as primary contact for linked accounts'}
+                      {language === 'es' ? 'Marcar como contacto principal para estas cuentas' : isInstitute ? 'Mark as primary contact for linked leads' : 'Mark as primary contact for linked accounts'}
                     </label>
                   </div>
                 )}
@@ -2336,5 +2496,13 @@ export default function ContactsPage() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+export default function ContactsPage() {
+  return (
+    <Suspense fallback={null}>
+      <ContactsPageContent />
+    </Suspense>
   );
 }
