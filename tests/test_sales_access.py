@@ -1,10 +1,12 @@
 """The two-role sales hierarchy is enforced on API reads, writes and entitlements."""
+from datetime import datetime, timedelta, timezone
+
 from sqlmodel import Session, select
 from sqlalchemy import func
 
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
-from database import User, Lead, ClientProfile, Contact, CallLog, ScheduledCall
+from database import User, Lead, ClientProfile, Contact, CallLog, FollowUp, ScheduledCall
 from modules import features, tenant_settings, sales_access
 
 
@@ -54,6 +56,66 @@ class SalesAccess(TenantIsolationBase):
                 self.assertEqual(session.exec(select(func.count(Lead.id))).one(), 2)
         finally:
             sales_access.actor.reset(token); self.main.current_tenant_id.reset(tenant)
+
+    def test_contacts_are_visible_only_to_their_current_assignee(self):
+        with Session(S.ENGINE) as session:
+            contact = Contact(
+                tenant_id=2,
+                first_name="Created then reassigned",
+                owner_id=self.managers[1],
+                created_by=self.managers[0],
+            )
+            session.add(contact)
+            session.commit()
+            session.refresh(contact)
+            contact_id = contact.id
+
+        response = self.client.get("/contacts", headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total"], 1)
+        self.assertEqual(
+            self.client.get(f"/contacts/{contact_id}", headers=self.headers()).status_code,
+            404,
+        )
+
+    def test_contacts_can_be_sorted_by_assigned_salesperson(self):
+        admin = self.as_tenant(2)
+        ascending = self.client.get(
+            "/contacts?flat=true&sort_by=owner_asc&limit=100", headers=admin
+        ).json()["contacts"]
+        descending = self.client.get(
+            "/contacts?flat=true&sort_by=owner_desc&limit=100", headers=admin
+        ).json()["contacts"]
+        self.assertEqual([row["owner_id"] for row in ascending], self.managers)
+        self.assertEqual([row["owner_id"] for row in descending], list(reversed(self.managers)))
+
+    def test_team_directory_stats_include_contact_and_followup_totals(self):
+        now = datetime.now(timezone.utc)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        tomorrow_start = today_start + timedelta(days=1)
+        today_due = now + min(timedelta(minutes=30), (tomorrow_start - now) / 2)
+        with Session(S.ENGINE) as session:
+            session.add_all([
+                FollowUp(tenant_id=2, title="Completed", due_at=now, status="Completed", assigned_to=self.managers[0]),
+                FollowUp(tenant_id=2, title="Overdue", due_at=now - timedelta(days=1), assigned_to=self.managers[0]),
+                FollowUp(tenant_id=2, title="Today", due_at=today_due, assigned_to=self.managers[0]),
+                FollowUp(tenant_id=2, title="Tomorrow", due_at=tomorrow_start + timedelta(hours=1), assigned_to=self.managers[0]),
+            ])
+            session.commit()
+
+        admin = self.as_tenant(2)
+        directory = self.client.get("/users?include_stats=true", headers=admin)
+        self.assertEqual(directory.status_code, 200, directory.text)
+        member = next(row for row in directory.json()["users"] if row["id"] == self.managers[0])
+        self.assertEqual(member["stats"]["contacts_count"], 1)
+        self.assertEqual(member["stats"]["followups_count"], 4)
+
+        stats = self.client.get(f"/users/{self.managers[0]}/stats", headers=admin)
+        self.assertEqual(stats.status_code, 200, stats.text)
+        self.assertEqual(stats.json()["followups_completed_count"], 1)
+        self.assertEqual(stats.json()["followups_overdue_count"], 1)
+        self.assertEqual(stats.json()["followups_today_count"], 1)
+        self.assertEqual(stats.json()["followups_tomorrow_count"], 1)
 
     def test_new_contact_is_owned_and_cannot_be_reassigned_by_sales(self):
         response = self.client.post("/contacts", json={"first_name": "New"}, headers=self.headers())

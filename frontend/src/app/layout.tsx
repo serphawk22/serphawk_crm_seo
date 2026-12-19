@@ -34,6 +34,7 @@ import { NotificationProvider } from "@/context/NotificationContext";
 import GlobalFooter from "@/components/GlobalFooter";
 import CompanyBoundary from "@/components/CompanyBoundary";
 import { isPublicPage } from "@/lib/authRoutes";
+import { isAbortError } from "@/lib/apiNetworkError";
 import WebsiteLeadSummary from "@/components/WebsiteLeadSummary";
 import MeetingOutcomePromptModal from "@/components/MeetingOutcomePromptModal";
 
@@ -109,6 +110,7 @@ function AppContent({ children }: { children: React.ReactNode }) {
       try {
         response = await originalFetch(...args);
       } catch (netErr) {
+        if (isAbortError(netErr)) throw netErr;
         console.warn('[API] Request failed (network):', netErr instanceof Error ? netErr.message : netErr);
         return new Response(
           JSON.stringify({ ok: false, message: 'Network error. Please try again.', status: 'network_error' }),

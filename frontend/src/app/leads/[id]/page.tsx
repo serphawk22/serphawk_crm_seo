@@ -187,7 +187,7 @@ function OverviewTab({ lead, employees, serviceRequests, activities, timeline, r
 
       {/* ── WEBSITE FORM SUBMISSION & SALES PITCH DOSSIER ── */}
       {(() => {
-        const wf = lead?.ai_analysis_results?.website_form;
+        const wf = lead?.ai_analysis_results?.website_form ?? lead?.ai_analysis_results?.intake_form;
         const isWebsiteSource = lead?.source?.toLowerCase()?.includes('website') || !!wf || lead?.notes?.includes('Website Form Submission');
         if (!isWebsiteSource && !wf) return null;
 

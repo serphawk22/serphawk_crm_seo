@@ -77,6 +77,7 @@ from database import (
     ConversationLog,
     ConversationReply,
     Deal,
+    FollowUp,
     Document,
     EmailIntegration,
     EmailLog,
@@ -2255,6 +2256,18 @@ class UpdateUserRequest(BaseModel):
     password: Optional[str] = None
 
 
+class DeactivationTransferCounts(BaseModel):
+    leads: int = 0
+    contacts: int = 0
+    followups: int = 0
+    clients: int = 0
+
+
+class DeactivateUserRequest(BaseModel):
+    transfer_assignments: bool = False
+    transfer_counts: Optional[DeactivationTransferCounts] = None
+
+
 class ClientCreateRequest(BaseModel):
     companyName: Optional[str] = None
     phone: Optional[str] = None
@@ -2830,7 +2843,9 @@ def _verify_password(plain: str, user: User) -> bool:
 
 def _user_dict(u: User) -> dict:
     role = _normalize_role(u.role)
-    return {"id": u.id, "email": u.email, "name": u.name, "phone": getattr(u, "phone", None), "role": "SalesManager" if role == "Employee" else role, "tenant_id": u.tenant_id}
+    return {"id": u.id, "email": u.email, "name": u.name, "phone": getattr(u, "phone", None),
+            "role": "SalesManager" if role == "Employee" else role, "tenant_id": u.tenant_id,
+            "is_active": bool(u.is_active)}
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -4523,14 +4538,135 @@ def test_email_integration(body: EmailIntegrationTestRequest, session: Session =
     result["ok"] = not failures
     return result
 
+def _team_user_summary_stats(users: List[User], session: Session) -> Dict[int, Dict[str, int | float]]:
+    """Build the small Team Directory card summaries with a bounded set of aggregate queries."""
+    user_ids = [member.id for member in users if member.id is not None]
+    if not user_ids:
+        return {}
+
+    summaries = {
+        user_id: {
+            "leads_count": 0,
+            "contacts_count": 0,
+            "followups_count": 0,
+            "clients_count": 0,
+            "students_count": 0,
+            "converted_count": 0,
+            "meetings_count": 0,
+            "total_assigned": 0,
+        }
+        for user_id in user_ids
+    }
+    users_by_id = {member.id: member for member in users}
+
+    lead_rows = session.exec(
+        select(Lead.tenant_id, Lead.owner_id, Lead.is_converted, Lead.status, Lead.space_id)
+        .where(Lead.owner_id.in_(user_ids))
+        .execution_options(skip_tenant=True)
+    ).all()
+    space_ids = {space_id for _, _, _, _, space_id in lead_rows if space_id}
+    stages_by_space = {}
+    if space_ids:
+        stages_by_space = {
+            space_id: stages or []
+            for space_id, stages in session.exec(
+                select(LeadSpace.id, LeadSpace.stages)
+                .where(LeadSpace.id.in_(space_ids))
+                .execution_options(skip_tenant=True)
+            ).all()
+        }
+    converted_statuses = {"converted", "won", "student", "enrolled"}
+    for tenant_id, owner_id, is_converted, status, space_id in lead_rows:
+        member = users_by_id.get(owner_id)
+        if not member or member.tenant_id != tenant_id:
+            continue
+        summary = summaries[owner_id]
+        summary["leads_count"] += 1
+        normalized_status = str(status or "").strip().casefold()
+        won_stage = any(
+            stage.get("is_won")
+            and str(stage.get("name", "")).strip().casefold() == normalized_status
+            for stage in stages_by_space.get(space_id, [])
+        )
+        if is_converted or normalized_status in converted_statuses or won_stage:
+            summary["converted_count"] += 1
+
+    from sqlalchemy import func
+
+    aggregate_specs = (
+        ("contacts_count", Contact, Contact.owner_id, Contact.id),
+        ("followups_count", FollowUp, FollowUp.assigned_to, FollowUp.id),
+        ("clients_count", ClientProfile, ClientProfile.assignedEmployeeId, ClientProfile.id),
+    )
+    for key, model, owner_column, id_column in aggregate_specs:
+        rows = session.exec(
+            select(model.tenant_id, owner_column, func.count(id_column))
+            .where(owner_column.in_(user_ids))
+            .group_by(model.tenant_id, owner_column)
+            .execution_options(skip_tenant=True)
+        ).all()
+        for tenant_id, owner_id, count in rows:
+            member = users_by_id.get(owner_id)
+            if member and member.tenant_id == tenant_id:
+                summaries[owner_id][key] = int(count or 0)
+
+    from addons.institute.models import Student
+
+    tenant_ids = {member.tenant_id for member in users if member.tenant_id is not None}
+    student_rows = session.exec(
+        select(Student.assigned_salesperson_id, Student.tenant_id, func.count(Student.id))
+        .where(
+            Student.tenant_id.in_(tenant_ids),
+            or_(
+                Student.assigned_salesperson_id.in_(user_ids),
+                Student.assigned_salesperson_id.is_(None),
+            )
+        )
+        .group_by(Student.assigned_salesperson_id, Student.tenant_id)
+        .execution_options(skip_tenant=True)
+    ).all()
+    unassigned_students_by_tenant = {}
+    for counselor_id, tenant_id, count in student_rows:
+        if counselor_id in summaries and users_by_id[counselor_id].tenant_id == tenant_id:
+            summaries[counselor_id]["students_count"] += int(count or 0)
+        elif counselor_id is None:
+            unassigned_students_by_tenant[tenant_id] = int(count or 0)
+    for member in users:
+        if _normalize_role(member.role) == "Admissions" and member.id in summaries:
+            summaries[member.id]["students_count"] += unassigned_students_by_tenant.get(member.tenant_id, 0)
+
+    meeting_rows = session.exec(
+        select(Meeting.tenant_id, Meeting.id, Meeting.host_id, Meeting.created_by)
+        .where(or_(Meeting.host_id.in_(user_ids), Meeting.created_by.in_(user_ids)))
+        .execution_options(skip_tenant=True)
+    ).all()
+    for tenant_id, _, host_id, created_by in meeting_rows:
+        for user_id in {host_id, created_by} & summaries.keys():
+            if users_by_id[user_id].tenant_id == tenant_id:
+                summaries[user_id]["meetings_count"] += 1
+
+    for summary in summaries.values():
+        summary["total_assigned"] = sum(
+            summary[key] for key in ("leads_count", "contacts_count", "clients_count", "students_count")
+        )
+        summary["win_rate"] = round(
+            summary["converted_count"] / summary["leads_count"] * 100,
+            1,
+        ) if summary["leads_count"] else 0
+    return summaries
+
+
 @app.get("/users")
 def list_users(
     role: Optional[str] = None,
     include_deleted: bool = False,
     include_stats: bool = False,
+    include_summary: bool = False,
     session: Session = Depends(get_session),
 ):
     from modules import sales_access
+    if include_deleted:
+        _require_roles(session, ["Admin"])
     query = select(User)
     if not include_deleted:
         query = query.where(User.is_active == True)
@@ -4555,12 +4691,137 @@ def list_users(
                 "total_assigned": member_stats.get("total_assigned", 0),
                 "leads_count": member_stats.get("leads_assigned", 0),
                 "contacts_count": member_stats.get("contacts_count", 0),
+                "followups_count": member_stats.get("followups_count", 0),
                 "converted_count": member_stats.get("leads_converted", 0),
                 "deals_value": member_stats.get("total_business_made", 0),
                 "meetings_count": member_stats.get("meetings_count", 0),
                 "win_rate": member_stats.get("win_rate", 0),
             }
+    elif include_summary:
+        summaries = _team_user_summary_stats(users, session)
+        for user, row in zip(users, user_rows):
+            row["stats"] = summaries[user.id]
     return {"users": user_rows}
+
+
+@app.post("/users/{user_id}/deactivate")
+def deactivate_user(
+    user_id: int,
+    body: Optional[DeactivateUserRequest] = None,
+    session: Session = Depends(get_session),
+):
+    """Disable future account access, optionally transferring a chosen number of assignments."""
+    actor = _require_roles(session, ["Admin"])
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if _normalize_role(actor.role) != "SuperAdmin" and user.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.id == actor.id:
+        raise HTTPException(status_code=409, detail="You cannot deactivate your own account")
+    if _normalize_role(user.role) == "SuperAdmin" and _normalize_role(actor.role) != "SuperAdmin":
+        raise HTTPException(status_code=403, detail="Only a SuperAdmin can deactivate a SuperAdmin")
+    if _normalize_role(user.role) == "Admin":
+        admins = session.exec(select(User).where(
+            User.tenant_id == user.tenant_id,
+            User.is_active.is_(True),
+        )).all()
+        if sum(_normalize_role(admin.role) == "Admin" for admin in admins) <= 1:
+            raise HTTPException(status_code=409, detail="Keep at least one active Admin")
+
+    transfer_counts = body.transfer_counts if body and body.transfer_counts else DeactivationTransferCounts()
+    requested = {
+        "leads": transfer_counts.leads,
+        "contacts": transfer_counts.contacts,
+        "followups": transfer_counts.followups,
+        "clients": transfer_counts.clients,
+    }
+    if any(count < 0 for count in requested.values()):
+        raise HTTPException(status_code=422, detail="Transfer counts cannot be negative")
+
+    transferred_counts = {kind: 0 for kind in requested}
+    if body and body.transfer_assignments:
+        tenant_id = user.tenant_id or current_tenant_id.get()
+        if any(requested.values()) and tenant_id is None:
+            raise HTTPException(status_code=409, detail="A company is required to transfer assignments")
+
+        assignments = {
+            "leads": session.exec(
+                select(Lead).where(Lead.owner_id == user.id, Lead.tenant_id == tenant_id)
+                .order_by(Lead.id).execution_options(skip_tenant=True)
+            ).all(),
+            "contacts": session.exec(
+                select(Contact).where(Contact.owner_id == user.id, Contact.tenant_id == tenant_id)
+                .order_by(Contact.id).execution_options(skip_tenant=True)
+            ).all(),
+            "followups": session.exec(
+                select(FollowUp).where(FollowUp.assigned_to == user.id, FollowUp.tenant_id == tenant_id)
+                .order_by(FollowUp.id).execution_options(skip_tenant=True)
+            ).all(),
+            "clients": session.exec(
+                select(ClientProfile).where(
+                    ClientProfile.assignedEmployeeId == user.id,
+                    ClientProfile.tenant_id == tenant_id,
+                ).order_by(ClientProfile.id).execution_options(skip_tenant=True)
+            ).all(),
+        }
+        for kind, count in requested.items():
+            if count > len(assignments[kind]):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Cannot transfer {count} {kind}; only {len(assignments[kind])} are assigned",
+                )
+
+        if any(requested.values()):
+            import random
+
+            active_users = session.exec(
+                select(User).where(
+                    User.tenant_id == tenant_id,
+                    User.is_active.is_(True),
+                    User.id != user.id,
+                ).execution_options(skip_tenant=True)
+            ).all()
+            active_reps = [
+                candidate for candidate in active_users
+                if _normalize_role(candidate.role) in {"SalesManager", "Employee"}
+            ]
+            if not active_reps:
+                raise HTTPException(status_code=409, detail="No active salespeople are available for transfer")
+
+            for kind, count in requested.items():
+                selected_records = assignments[kind][:count]
+                for record in selected_records:
+                    new_owner = random.choice(active_reps)
+                    if kind == "leads":
+                        record.owner_id = new_owner.id
+                    elif kind == "contacts":
+                        record.owner_id = new_owner.id
+                    elif kind == "followups":
+                        record.assigned_to = new_owner.id
+                    else:
+                        record.assignedEmployeeId = new_owner.id
+                    session.add(record)
+                transferred_counts[kind] = len(selected_records)
+
+    user.is_active = False
+    user.status = "Inactive"
+    user.updatedAt = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    transferred_total = sum(transferred_counts.values())
+    message = (
+        f"Account deactivated. {transferred_total} assignment(s) were transferred."
+        if transferred_total
+        else "Account deactivated. Existing assignments and history were preserved."
+    )
+    return {
+        "ok": True,
+        "user": _user_dict(user),
+        "message": message,
+        "transferred_counts": transferred_counts,
+    }
 
 
 @app.get("/users/{user_id}/stats")
@@ -4600,6 +4861,11 @@ def get_user_stats(user_id: int, session: Session = Depends(get_session)):
         "clients_handling": 0,
         "meetings_count": 0,
         "followups_count": 0,
+        "followups_completed_count": 0,
+        "followups_overdue_count": 0,
+        "followups_today_count": 0,
+        "followups_tomorrow_count": 0,
+        "followups_upcoming_count": 0,
         "user_meetings": [],
         "user_followups": [],
         "upcoming_meetings": [],
@@ -4786,12 +5052,15 @@ def _calculate_user_stats(user_id: int, session: Session):
             })
 
         # Contacts assigned
-        rep_contacts = []
-        try:
-            rep_contacts = session.exec(select(Contact).where(Contact.owner_id == user.id).order_by(Contact.created_at.desc())).all()
-        except Exception:
-            pass
-        contacts_count = len(rep_contacts)
+        contact_filters = [Contact.owner_id == user.id]
+        if user.tenant_id is not None:
+            contact_filters.append(Contact.tenant_id == user.tenant_id)
+        contacts_count = session.exec(
+            select(func.count(Contact.id)).where(*contact_filters)
+        ).one()
+        rep_contacts = session.exec(
+            select(Contact).where(*contact_filters).order_by(Contact.created_at.desc()).limit(20)
+        ).all()
 
         # Clients handling
         rep_clients = []
@@ -4807,7 +5076,7 @@ def _calculate_user_stats(user_id: int, session: Session):
                 "type": "contact",
                 "status": "Active",
                 "email": c.email,
-                "phone": c.phone,
+                "phone": c.mobile_number or c.alternate_number,
                 "deal_value": None,
                 "created_at": c.created_at.isoformat() if hasattr(c.created_at, "isoformat") else str(c.created_at)
             })
@@ -4845,13 +5114,54 @@ def _calculate_user_stats(user_id: int, session: Session):
         ]
 
         # Follow-ups for this user
-        user_followups = []
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        followup_filters = [FollowUp.assigned_to == user.id]
+        if user.tenant_id is not None:
+            followup_filters.append(FollowUp.tenant_id == user.tenant_id)
+        followups_count = session.exec(
+            select(func.count(FollowUp.id)).where(*followup_filters)
+        ).one()
+        now_utc = datetime.now(timezone.utc)
         try:
-            user_followups = session.exec(
-                select(FollowUp).where(or_(FollowUp.assigned_to == user.id, FollowUp.created_by == user.id)).order_by(FollowUp.due_at.desc()).limit(15)
-            ).all()
-        except Exception:
-            pass
+            user_tz = ZoneInfo(user.timezone or "UTC")
+        except ZoneInfoNotFoundError:
+            user_tz = timezone.utc
+        local_today = datetime.now(user_tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start = local_today.astimezone(timezone.utc)
+        tomorrow_start = (local_today + timedelta(days=1)).astimezone(timezone.utc)
+        after_tomorrow = (local_today + timedelta(days=2)).astimezone(timezone.utc)
+        open_followup = FollowUp.status.notin_(("Completed", "Cancelled"))
+        followups_completed_count = session.exec(
+            select(func.count(FollowUp.id)).where(*followup_filters, FollowUp.status == "Completed")
+        ).one()
+        followups_overdue_count = session.exec(
+            select(func.count(FollowUp.id)).where(
+                *followup_filters, open_followup, FollowUp.due_at < now_utc
+            )
+        ).one()
+        followups_today_count = session.exec(
+            select(func.count(FollowUp.id)).where(
+                *followup_filters, open_followup,
+                FollowUp.due_at >= now_utc,
+                FollowUp.due_at >= today_start, FollowUp.due_at < tomorrow_start,
+            )
+        ).one()
+        followups_tomorrow_count = session.exec(
+            select(func.count(FollowUp.id)).where(
+                *followup_filters, open_followup,
+                FollowUp.due_at >= tomorrow_start, FollowUp.due_at < after_tomorrow,
+            )
+        ).one()
+        followups_upcoming_count = session.exec(
+            select(func.count(FollowUp.id)).where(
+                *followup_filters, open_followup, FollowUp.due_at >= after_tomorrow
+            )
+        ).one()
+        user_followups = session.exec(
+            select(FollowUp).where(*followup_filters)
+            .order_by(FollowUp.due_at.asc()).limit(15)
+        ).all()
         upcoming_followups = [
             {
                 "id": fu.id,
@@ -4923,7 +5233,12 @@ def _calculate_user_stats(user_id: int, session: Session):
             "leads_converted": converted_leads_count,
             "clients_handling": len(rep_clients),
             "meetings_count": len(user_meetings),
-            "followups_count": len(user_followups),
+            "followups_count": followups_count,
+            "followups_completed_count": followups_completed_count,
+            "followups_overdue_count": followups_overdue_count,
+            "followups_today_count": followups_today_count,
+            "followups_tomorrow_count": followups_tomorrow_count,
+            "followups_upcoming_count": followups_upcoming_count,
             "user_meetings": upcoming_meetings,
             "user_followups": upcoming_followups,
             "upcoming_meetings": upcoming_meetings,
@@ -13024,15 +13339,29 @@ def _require_contacts_tenant_id() -> int:
     return tenant_id
 
 
-_CONTACTS_TAGS_CACHE: dict = {}   # tid -> (timestamp, list of tags)
+_CONTACTS_TAGS_CACHE: dict = {}   # (tenant_id, owner_id) -> (timestamp, list of tags)
 
 
-def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> List[dict]:
+def _contacts_owner_scope_id() -> Optional[int]:
+    from modules import sales_access
+    if not sales_access.is_sales():
+        return None
+    user_id = current_salesperson_id.get()
+    if user_id is None:
+        raise HTTPException(status_code=403, detail="Salesperson identity is required to access contacts")
+    return user_id
+
+
+def get_contact_tags_summary(
+    session: Session, tid: Optional[int] = None, owner_id: Optional[int] = None
+) -> List[dict]:
     if tid is None or tid < 1:
         raise HTTPException(status_code=403, detail="Select a company to access contacts")
+    if owner_id is None:
+        owner_id = _contacts_owner_scope_id()
     import time as _time
     now_ts = _time.time()
-    cache_key = tid or 0
+    cache_key = (tid or 0, owner_id)
     cached = _CONTACTS_TAGS_CACHE.get(cache_key)
     if cached and (now_ts - cached[0] < 45.0):
         return cached[1]
@@ -13050,6 +13379,9 @@ def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> Lis
         if tid:
             sql += " AND tenant_id = :tid"
             params["tid"] = tid
+        if owner_id is not None:
+            sql += " AND owner_id = :owner_id"
+            params["owner_id"] = owner_id
         sql += " ) sub WHERE tag IS NOT NULL AND trim(tag) != '' GROUP BY tag ORDER BY cnt DESC, tag ASC LIMIT 150"
         rows = session.execute(text(sql), params).fetchall()
         result = [{"tag": str(r[0]), "count": int(r[1])} for r in rows if r[0]]
@@ -13060,6 +13392,8 @@ def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> Lis
         query = select(Contact.tags)
         if tid:
             query = query.where(Contact.tenant_id == tid)
+        if owner_id is not None:
+            query = query.where(Contact.owner_id == owner_id)
         query = query.where(Contact.tags != None)
         all_tags = session.exec(query).all()
         c = Counter()
@@ -13073,15 +13407,22 @@ def get_contact_tags_summary(session: Session, tid: Optional[int] = None) -> Lis
         return result
 
 
-def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dict:
+def _compute_contacts_report(
+    session: Session, tid: Optional[int] = None, owner_id: Optional[int] = None
+) -> dict:
     if tid is None or tid < 1:
         raise HTTPException(status_code=403, detail="Select a company to access contacts")
+    if owner_id is None:
+        owner_id = _contacts_owner_scope_id()
     from sqlalchemy import text
     try:
         p: dict = {}
         where_clause = "WHERE tenant_id = :tid AND hidden_from_tenant IS FALSE"
         if tid:
             p["tid"] = tid
+        if owner_id is not None:
+            where_clause += " AND owner_id = :owner_id"
+            p["owner_id"] = owner_id
 
         agg_sql = f"""
             SELECT 
@@ -13104,7 +13445,7 @@ def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dic
         assigned_cnt = int(agg_row[5] or 0) if agg_row else 0
         unassigned_cnt = total_contacts - assigned_cnt
 
-        m_sql = """
+        m_sql = f"""
             SELECT count(DISTINCT m.contact_id)
             FROM meetings m
             JOIN contacts c ON c.id = m.contact_id
@@ -13112,10 +13453,11 @@ def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dic
               AND m.tenant_id = :tid
               AND c.tenant_id = :tid
               AND c.hidden_from_tenant IS FALSE
+              {"AND c.owner_id = :owner_id" if owner_id is not None else ""}
         """
         with_meetings_cnt = int(session.execute(text(m_sql), p).scalar() or 0)
 
-        fu_sql = """
+        fu_sql = f"""
             SELECT count(DISTINCT f.contact_id)
             FROM follow_ups f
             JOIN contacts c ON c.id = f.contact_id
@@ -13123,6 +13465,7 @@ def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dic
               AND f.tenant_id = :tid
               AND c.tenant_id = :tid
               AND c.hidden_from_tenant IS FALSE
+              {"AND c.owner_id = :owner_id" if owner_id is not None else ""}
         """
         with_followups_cnt = int(session.execute(text(fu_sql), p).scalar() or 0)
 
@@ -13132,6 +13475,7 @@ def _compute_contacts_report(session: Session, tid: Optional[int] = None) -> dic
             LEFT JOIN users u ON u.id = c.owner_id 
             WHERE c.tenant_id = :tid
               AND c.hidden_from_tenant IS FALSE
+              {"AND c.owner_id = :owner_id" if owner_id is not None else ""}
               AND c.owner_id IS NOT NULL
             GROUP BY c.owner_id, u.name 
             ORDER BY cnt DESC 
@@ -15554,6 +15898,77 @@ def _lead_row_dict(lead: Lead) -> dict:
             for attr in inspect(lead).mapper.column_attrs if attr.key in loaded}
 
 
+def _recent_activity_summaries(session: Session, entity_type: str, entity_ids: List[int], tenant_id: Optional[int]) -> dict:
+    """Load each entity's latest CRM interaction with a fixed number of tenant-scoped queries."""
+    if entity_type not in {"lead", "contact"} or not tenant_id or not entity_ids:
+        return {}
+
+    from database import FollowUp, InboxMessage
+    from sqlalchemy import literal
+
+    if entity_type == "lead":
+        sources = [
+            (ActivityLog, ActivityLog.lead_id, ActivityLog.createdAt, ActivityLog.action,
+             ActivityLog.content, ActivityLog.method),
+        ]
+        meeting_entity, followup_entity, inbox_entity = Meeting.lead_id, FollowUp.lead_id, InboxMessage.lead_id
+    else:
+        sources = []
+        meeting_entity, followup_entity, inbox_entity = Meeting.contact_id, FollowUp.contact_id, InboxMessage.contact_id
+
+    sources.extend([
+        (Meeting, meeting_entity, Meeting.updated_at, Meeting.meeting_type,
+         func.coalesce(Meeting.outcome, Meeting.notes, Meeting.description), literal("Meeting")),
+        (FollowUp, followup_entity, FollowUp.created_at, FollowUp.title,
+         func.coalesce(FollowUp.outcome, FollowUp.notes), FollowUp.channel),
+        (InboxMessage, inbox_entity, InboxMessage.received_at, literal("Email received"),
+         func.coalesce(InboxMessage.subject, InboxMessage.snippet), literal("Email")),
+    ])
+
+    summaries = {}
+    for model, entity_column, timestamp_column, action_column, content_column, method_column in sources:
+        ranked = select(
+            entity_column.label("entity_id"),
+            timestamp_column.label("activity_at"),
+            action_column.label("action"),
+            content_column.label("content"),
+            method_column.label("method"),
+            func.row_number().over(
+                partition_by=entity_column,
+                order_by=(timestamp_column.desc(), model.id.desc()),
+            ).label("position"),
+        ).where(
+            model.tenant_id == tenant_id,
+            entity_column.in_(entity_ids),
+            timestamp_column.is_not(None),
+        ).subquery()
+        rows = session.exec(select(
+            ranked.c.entity_id,
+            ranked.c.activity_at,
+            ranked.c.action,
+            ranked.c.content,
+            ranked.c.method,
+        ).where(ranked.c.position == 1)).all()
+        for entity_id, activity_at, action, content, method in rows:
+            if activity_at is None:
+                continue
+            current = summaries.get(entity_id)
+            activity_time = activity_at.replace(tzinfo=timezone.utc) if activity_at.tzinfo is None else activity_at
+            current_time = None
+            if current and current.get("createdAt"):
+                current_time = datetime.fromisoformat(current["createdAt"].replace("Z", "+00:00"))
+                if current_time.tzinfo is None:
+                    current_time = current_time.replace(tzinfo=timezone.utc)
+            if current_time is None or activity_time > current_time:
+                summaries[entity_id] = {
+                    "action": action,
+                    "content": content,
+                    "method": method,
+                    "createdAt": activity_at.isoformat(),
+                }
+    return summaries
+
+
 @app.get("/leads")
 def get_leads(
     owner_id: Optional[int] = None,
@@ -15598,6 +16013,17 @@ def get_leads(
         query = query.limit(limit)
 
     leads = session.exec(query).all()
+    activity_summaries = _recent_activity_summaries(
+        session, "lead", [lead.id for lead in leads if lead.id], tenant_id
+    )
+    for lead in leads:
+        if lead.id not in activity_summaries and lead.last_activity:
+            activity_summaries[lead.id] = {
+                "action": lead.last_activity,
+                "content": None,
+                "method": None,
+                "createdAt": getattr(lead, "last_contacted_at", None),
+            }
     owner_ids = {lead.owner_id for lead in leads if lead.owner_id}
     owners = {
         user.id: user.name
@@ -15628,6 +16054,7 @@ def get_leads(
                 "owner_name": owners.get(lead.owner_id),
                 "salesperson_name": owners.get(lead.owner_id),
                 "ai_status": ai_status_map.get(lead.id, "not_started"),
+                "recent_activity": activity_summaries.get(lead.id),
                 **latest_calls.get(lead.id, {}),
             }
             for lead in leads
@@ -16927,7 +17354,7 @@ def save_lead_official_proposal_endpoint(lead_id: int, body: SaveLeadProposalReq
 
 @app.put("/leads/{lead_id}")
 @app.patch("/leads/{lead_id}")
-def update_lead(lead_id: int, body: LeadCreateRequest, session: Session = Depends(get_session)):
+def update_lead(lead_id: int, body: LeadCreateRequest, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
     lead = session.get(Lead, lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -16939,7 +17366,7 @@ def update_lead(lead_id: int, body: LeadCreateRequest, session: Session = Depend
         setattr(lead, key, value)
     session.add(lead)
     if body.status.lower() == 'converted' and not lead.is_converted:
-        convert_lead_to_client(lead_id, session)
+        convert_lead_to_client(lead_id, background_tasks, session)
     else:
         session.commit()
     session.refresh(lead)
@@ -17578,6 +18005,10 @@ def _enrich_contacts(contacts: List[Contact], session: Session) -> List[dict]:
     if not contact_ids:
         return [c.dict() for c in contacts]
 
+    recent_activity = _recent_activity_summaries(
+        session, "contact", contact_ids, current_tenant_id.get()
+    )
+
     # 1. Batch children counts in a single fast aggregate query
     counts_query = (
         select(Contact.parent_contact_id, func.count(Contact.id))
@@ -17655,6 +18086,7 @@ def _enrich_contacts(contacts: List[Contact], session: Session) -> List[dict]:
     for c in contacts:
         c_dict = c.dict()
         c_dict["children_count"] = children_count_map.get(c.id, 0)
+        c_dict["recent_activity"] = recent_activity.get(c.id)
         owner_info = owner_map.get(c.owner_id)
         c_dict["owner_name"] = owner_info["name"] if owner_info else None
         c_dict["owner_email"] = owner_info["email"] if owner_info else None
@@ -17717,13 +18149,13 @@ def _enrich_contacts(contacts: List[Contact], session: Session) -> List[dict]:
     return enriched
 
 
-_CONTACTS_STATS_CACHE: dict = {}  # tid -> (timestamp, stats)
+_CONTACTS_STATS_CACHE: dict = {}  # (tenant_id, owner_id) -> (timestamp, stats)
 
 
 @app.get("/contacts/tags")
 def get_contact_tags(session: Session = Depends(get_session)):
     tid = _require_contacts_tenant_id()
-    tags = get_contact_tags_summary(session, tid)
+    tags = get_contact_tags_summary(session, tid, _contacts_owner_scope_id())
     return {"tags": tags}
 
 
@@ -17743,7 +18175,7 @@ def get_contacts(
     meeting_filter: Optional[str] = Query(None),     # "with" / "without"
     tags_filter: Optional[str] = Query(None),        # "with" / "without"
     tag: Optional[str] = Query(None),                # specific tag string
-    sort_by: Optional[str] = Query("latest"),        # "latest" / "oldest" / "name_asc" / "name_desc" / "more_tags" / "less_tags"
+    sort_by: Optional[str] = Query("latest"),
     session: Session = Depends(get_session)
 ):
     from sqlalchemy import and_, or_, case, Text, String
@@ -17763,7 +18195,10 @@ def get_contacts(
     limit = limit if isinstance(limit, int) else None
 
     tid = _require_contacts_tenant_id()
+    owner_scope_id = _contacts_owner_scope_id()
     query = select(Contact).where(Contact.tenant_id == tid)
+    if owner_scope_id is not None:
+        query = query.where(Contact.owner_id == owner_scope_id)
 
     if lead_id:
         linked_contact_ids = select(ContactLeadLink.contact_id).where(ContactLeadLink.lead_id == lead_id)
@@ -17870,6 +18305,16 @@ def get_contacts(
         query = query.order_by(Contact.full_name.asc(), Contact.id.asc())
     elif sort_by == "name_desc":
         query = query.order_by(Contact.full_name.desc(), Contact.id.desc())
+    elif sort_by in ("owner_asc", "owner_desc"):
+        owner_name = select(User.name).where(User.id == Contact.owner_id).scalar_subquery()
+        owner_order = func.lower(func.coalesce(owner_name, ""))
+        query = query.order_by(
+            owner_order.desc() if sort_by == "owner_desc" else owner_order.asc(),
+            Contact.full_name.asc(),
+            Contact.id.asc(),
+        )
+    elif sort_by == "email_asc":
+        query = query.order_by(func.lower(func.coalesce(Contact.email, "")).asc(), Contact.id.asc())
     elif sort_by == "more_tags":
         query = query.order_by(func.length(func.cast(Contact.tags, Text)).desc(), Contact.created_at.desc())
     elif sort_by == "less_tags":
@@ -17899,7 +18344,13 @@ def get_contacts(
         all_parents = {}
         parent_ids_to_fetch = {c.parent_contact_id for c in contacts if c.parent_contact_id}
         while parent_ids_to_fetch:
-            parents = session.exec(select(Contact).where(Contact.id.in_(list(parent_ids_to_fetch)))).all()
+            parent_query = select(Contact).where(
+                Contact.id.in_(list(parent_ids_to_fetch)),
+                Contact.tenant_id == tid,
+            )
+            if owner_scope_id is not None:
+                parent_query = parent_query.where(Contact.owner_id == owner_scope_id)
+            parents = session.exec(parent_query).all()
             next_parents = set()
             for p in parents:
                 all_parents[p.id] = p
@@ -17919,7 +18370,8 @@ def get_contacts(
     # Comprehensive summary stats for KPI tiles and quick filters (cached for 45s for 60k+ contacts speed)
     import time as _time
     now_ts = _time.time()
-    cache_entry = _CONTACTS_STATS_CACHE.get(tid or 0)
+    stats_cache_key = (tid or 0, owner_scope_id)
+    cache_entry = _CONTACTS_STATS_CACHE.get(stats_cache_key)
     if cache_entry and (now_ts - cache_entry[0] < 45.0):
         stats = cache_entry[1]
     else:
@@ -17943,6 +18395,8 @@ def get_contacts(
             )
             if tid:
                 stmt = stmt.where(Contact.tenant_id == tid)
+            if owner_scope_id is not None:
+                stmt = stmt.where(Contact.owner_id == owner_scope_id)
             stats_row = session.exec(stmt).one()
             stats = {
                 "total": stats_row[0] or 0,
@@ -17954,7 +18408,7 @@ def get_contacts(
                 "with_notes": stats_row[6] or 0,
                 "with_meetings": stats_row[7] or 0,
             }
-            _CONTACTS_STATS_CACHE[tid or 0] = (now_ts, stats)
+            _CONTACTS_STATS_CACHE[stats_cache_key] = (now_ts, stats)
         except Exception:
             stats = {
                 "total": total_matching,
@@ -17970,7 +18424,7 @@ def get_contacts(
     import math
     total_pages = math.ceil(total_matching / effective_limit) if (effective_limit and effective_limit > 0 and total_matching > 0) else 1
 
-    available_tags = get_contact_tags_summary(session, tid)
+    available_tags = get_contact_tags_summary(session, tid, owner_scope_id)
     return {
         "contacts": enriched,
         "stats": stats,
@@ -17982,10 +18436,29 @@ def get_contacts(
     }
 
 
+def _get_contact_in_scope(session: Session, contact_id: int) -> Contact:
+    tid = _require_contacts_tenant_id()
+    query = select(Contact).where(Contact.id == contact_id, Contact.tenant_id == tid)
+    owner_scope_id = _contacts_owner_scope_id()
+    if owner_scope_id is not None:
+        query = query.where(Contact.owner_id == owner_scope_id)
+    contact = session.exec(query).first()
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return contact
+
+
 @app.get("/contacts/{contact_id}/children")
 def get_contact_children(contact_id: int, session: Session = Depends(get_session)):
-    children = session.exec(select(Contact).where(
-        Contact.parent_contact_id == contact_id).order_by(Contact.created_at.desc())).all()
+    parent = _get_contact_in_scope(session, contact_id)
+    query = select(Contact).where(
+        Contact.parent_contact_id == parent.id,
+        Contact.tenant_id == parent.tenant_id,
+    )
+    owner_scope_id = _contacts_owner_scope_id()
+    if owner_scope_id is not None:
+        query = query.where(Contact.owner_id == owner_scope_id)
+    children = session.exec(query.order_by(Contact.created_at.desc())).all()
     return {"children": _enrich_contacts(children, session)}
 
 
@@ -17995,7 +18468,16 @@ def create_contact(
     background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
 ):
-    contact_data = body.dict(exclude={"create_new_lead", "lead_ids", "client_ids", "role_at_company", "is_primary"})
+    _require_contacts_tenant_id()
+    owner_scope_id = _contacts_owner_scope_id()
+    contact_data = body.model_dump(exclude={"create_new_lead", "lead_ids", "client_ids", "role_at_company", "is_primary"})
+    if owner_scope_id is not None:
+        if body.owner_id not in (None, owner_scope_id):
+            raise HTTPException(status_code=403, detail="Salespeople can only assign contacts to themselves")
+        contact_data["owner_id"] = owner_scope_id
+        contact_data["created_by"] = owner_scope_id
+    elif body.owner_id is not None:
+        _validate_company_assignee(session, body.owner_id)
     contact = Contact(**contact_data)
     created_lead = None
     if contact.first_name and contact.last_name:
@@ -18032,10 +18514,7 @@ def create_contact(
         contact.client_id = client_ids[0]
 
     if body.parent_contact_id:
-        parent = session.get(Contact, body.parent_contact_id)
-        if not parent:
-            raise HTTPException(
-                status_code=400, detail="Invalid parent contact.")
+        _get_contact_in_scope(session, body.parent_contact_id)
 
     session.add(contact)
     session.flush()
@@ -18072,18 +18551,17 @@ def create_contact(
 
 @app.get("/contacts/{contact_id}")
 def get_contact(contact_id: int, session: Session = Depends(get_session)):
-    contact = session.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(status_code=404, detail="Contact not found")
+    contact = _get_contact_in_scope(session, contact_id)
     enriched = _enrich_contacts([contact], session)
     return enriched[0] if enriched else contact
 
 
 @app.put("/contacts/{contact_id}")
 def update_contact(contact_id: int, body: ContactCreateRequest, session: Session = Depends(get_session)):
-    contact = session.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(status_code=404, detail="Contact not found")
+    contact = _get_contact_in_scope(session, contact_id)
+    owner_scope_id = _contacts_owner_scope_id()
+    if owner_scope_id is not None and body.owner_id not in (None, owner_scope_id):
+        raise HTTPException(status_code=403, detail="Salespeople can only assign contacts to themselves")
 
     # Check for circular hierarchy if parent_contact_id is changing
     if body.parent_contact_id is not None and body.parent_contact_id != contact.parent_contact_id:
@@ -18095,14 +18573,11 @@ def update_contact(contact_id: int, body: ContactCreateRequest, session: Session
             if curr_parent_id == contact.id:
                 raise HTTPException(
                     status_code=400, detail="Circular hierarchy detected. Cannot move contact under its own descendant.")
-            parent_contact = session.get(Contact, curr_parent_id)
-            if not parent_contact:
-                raise HTTPException(
-                    status_code=400, detail="Invalid parent contact.")
+            parent_contact = _get_contact_in_scope(session, curr_parent_id)
             curr_parent_id = parent_contact.parent_contact_id
 
     exclude_fields = {"create_new_lead", "lead_ids", "client_ids", "role_at_company", "is_primary"}
-    for key, value in body.dict(exclude=exclude_fields, exclude_unset=True).items():
+    for key, value in body.model_dump(exclude=exclude_fields, exclude_unset=True).items():
         if value is not None:
             setattr(contact, key, value)
 
@@ -18146,12 +18621,29 @@ def update_contact(contact_id: int, body: ContactCreateRequest, session: Session
 
 @app.delete("/contacts/{contact_id}")
 def delete_contact(contact_id: int, action: Optional[str] = Query("cascade"), session: Session = Depends(get_session)):
-    contact = session.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(status_code=404, detail="Contact not found")
+    contact = _get_contact_in_scope(session, contact_id)
+    owner_scope_id = _contacts_owner_scope_id()
+    if owner_scope_id is not None:
+        child_count = session.execute(
+            text(
+                "SELECT count(*) FROM contacts "
+                "WHERE tenant_id = :tenant_id AND parent_contact_id = :contact_id"
+            ),
+            {"tenant_id": contact.tenant_id, "contact_id": contact.id},
+        ).scalar()
+        if child_count:
+            raise HTTPException(
+                status_code=409,
+                detail="A salesperson cannot delete a contact that has child contacts; ask an admin to manage the hierarchy.",
+            )
 
-    children = session.exec(select(Contact).where(
-        Contact.parent_contact_id == contact.id)).all()
+    children_query = select(Contact).where(
+        Contact.parent_contact_id == contact.id,
+        Contact.tenant_id == contact.tenant_id,
+    )
+    if owner_scope_id is not None:
+        children_query = children_query.where(Contact.owner_id == owner_scope_id)
+    children = session.exec(children_query).all()
 
     def remove_links(c_id):
         for lk in session.exec(select(ContactLeadLink).where(ContactLeadLink.contact_id == c_id)).all():
@@ -18167,11 +18659,16 @@ def delete_contact(contact_id: int, action: Optional[str] = Query("cascade"), se
         session.delete(contact)
     else:  # cascade
         def delete_recursively(c_id):
-            sub_children = session.exec(select(Contact).where(
-                Contact.parent_contact_id == c_id)).all()
+            sub_children_query = select(Contact).where(
+                Contact.parent_contact_id == c_id,
+                Contact.tenant_id == contact.tenant_id,
+            )
+            if owner_scope_id is not None:
+                sub_children_query = sub_children_query.where(Contact.owner_id == owner_scope_id)
+            sub_children = session.exec(sub_children_query).all()
             for child in sub_children:
                 delete_recursively(child.id)
-            c = session.get(Contact, c_id)
+            c = _get_contact_in_scope(session, c_id)
             if c:
                 remove_links(c.id)
                 session.delete(c)
@@ -21186,9 +21683,7 @@ Instructions:
 
 @app.post("/contacts/{contact_id}/simulate-call")
 def simulate_contact_call(contact_id: int, req: Optional[SimulateCallRequest] = None, session: Session = Depends(get_session)):
-    contact = session.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(status_code=404, detail="Contact not found")
+    contact = _get_contact_in_scope(session, contact_id)
 
     tenant_id = current_tenant_id.get()
     if tenant_id:

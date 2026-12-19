@@ -30,7 +30,10 @@ import { leadStages, scheduleStage, type ScheduleStage } from "@/lib/leadWorkflo
 interface Lead {
   id: number;
   company_name: string;
-  ai_analysis_results?: { website_form?: { form_name?: string; page_url?: string } } | null;
+  ai_analysis_results?: {
+    website_form?: { form_name?: string; page_url?: string };
+    intake_form?: { form_name?: string; page_url?: string };
+  } | null;
   website?: string | null;
   industry?: string | null;
   course_interest_id?: number | null;
@@ -70,6 +73,12 @@ interface Lead {
   follow_up_reason?: string | null;
   last_activity?: string | null;
   last_contacted_at?: string | null;
+  recent_activity?: {
+    action?: string | null;
+    content?: string | null;
+    method?: string | null;
+    createdAt?: string | null;
+  } | null;
   custom_fields?: Record<string, unknown> | null;
   customFields?: Record<string, unknown> | null;
 }
@@ -152,16 +161,6 @@ export interface LeadSpaceItem {
   leads_count?: number;
 }
 
-interface ActivityLogEntry {
-  id: number;
-  action: string;
-  method: string;
-  content: string;
-  details?: string;
-  leadId: number;
-  createdAt: string;
-}
-
 const INDUSTRIES = [
   "Technology", "Marketing", "E-commerce", "Healthcare", "Finance",
   "Real Estate", "Education", "Manufacturing", "Retail", "Legal",
@@ -228,13 +227,13 @@ function LeadShimmerList({ count = 8 }: { count?: number }) {
 
       {/* Desktop Shimmer */}
       <div className="hidden lg:block overflow-x-auto scrollbar-thin">
-        <div className="min-w-[1560px] space-y-2.5">
+        <div className="min-w-[1760px] space-y-2.5">
           {Array.from({ length: count }).map((_, i) => (
             <div
               key={i}
               className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-3 sm:px-4 sm:py-2.5 animate-pulse"
             >
-              <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)] gap-4 items-center">
+              <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 items-center">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-slate-200 dark:bg-zinc-800 shrink-0" />
                   <div className="space-y-1.5 flex-1 min-w-0">
@@ -327,7 +326,6 @@ export default function LeadsPage() {
   const [currentView, setCurrentView] = useState<ViewType>('kanban');
   const [sampleStats, setSampleStats] = useState<{ has_sample_data: boolean; sample_leads_count: number } | null>(null);
   const [sampleBusy, setSampleBusy] = useState(false);
-  const [activities, setActivities] = useState<ActivityLogEntry[]>([]);
   const [sortOption, setSortOption] = useState<string>("recent");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
   const [customStageFilter, setCustomStageFilter] = useState<string>("All");
@@ -576,7 +574,6 @@ export default function LeadsPage() {
       fetchLeads(false, null);
     };
     initLeadSpaces();
-    fetchActivities();
     fetchEmployees();
     fetchSampleStatus();
   }, []);
@@ -604,21 +601,6 @@ export default function LeadsPage() {
       window.history.replaceState({}, "", "/leads");
     }
   }, []);
-
-  const fetchActivities = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_BASE_URL}/activities`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setActivities((data.activities || []).filter((a: any) => a.lead_id));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   const fetchLeads = async (forceFull = false, spaceIdOverride?: number | null) => {
     if (leads.length === 0) setLoading(true);
@@ -1095,7 +1077,6 @@ export default function LeadsPage() {
       setNoteLead(null);
       setNoteText("");
       fetchLeads();
-      fetchActivities();
     } catch {
       alert(t("leads.network_error_note"));
     } finally {
@@ -1834,9 +1815,9 @@ export default function LeadsPage() {
 
               {/* ── DESKTOP TABLE VIEW (Full wide table for lg: screens and up) ── */}
               <div className="hidden lg:block overflow-x-auto scrollbar-thin">
-                <div className="min-w-[1560px] space-y-2">
+                <div className="min-w-[1760px] space-y-2">
                   {/* Subtle column headers for desktop */}
-                  <div className="hidden lg:grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)] gap-4 px-4 py-1 text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider items-center">
+                  <div className="hidden lg:grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 px-4 py-1 text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider items-center">
                     <div className="cursor-pointer hover:text-blue-500 truncate" onClick={() => setSortOption(s => s === 'name' ? 'recent' : 'name')}>
                       <LocalizedText text={institute ? "Student & course" : "Company"} /> {sortOption === 'name' ? '↑' : ''}
                     </div>
@@ -1850,6 +1831,7 @@ export default function LeadsPage() {
                     <div className="truncate"><LocalizedText text={"Stage"} /></div>
                     <div className="truncate"><LocalizedText text={"Status"} /></div>
                     <div className="truncate"><LocalizedText text={"Last Contacted"} /></div>
+                    <div className="truncate"><LocalizedText text={"Recent Activity"} /></div>
                     <div className="text-right truncate font-bold text-slate-400 dark:text-zinc-400 tracking-wider">
                       {language === 'es' ? "ACCIONES" : "ACTIONS"}
                     </div>
@@ -1865,7 +1847,7 @@ export default function LeadsPage() {
                         onClick={() => router.push(`/leads/${lead.id}`)}
                         className="group rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-3 sm:px-4 sm:py-2.5 shadow-xs hover:border-blue-500/60 dark:hover:border-blue-500/50 hover:shadow-md transition-all duration-150 cursor-pointer"
                       >
-                        <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)] gap-4 items-center">
+                        <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 items-center">
                           {/* Company & Website */}
                           <div className="min-w-0 flex items-center gap-2.5">
                             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-xs">
@@ -2055,6 +2037,25 @@ export default function LeadsPage() {
                                 ? <span title={lastContacted.toLocaleString()}>{lastContacted.toLocaleDateString()}</span>
                                 : <span className="text-slate-400 italic">Never</span>;
                             })()}
+                          </div>
+
+                          {/* Recent Activity */}
+                          <div className="min-w-0 text-xs text-slate-600 dark:text-zinc-300">
+                            {lead.recent_activity ? (
+                              <>
+                                <span
+                                  className="block truncate font-medium"
+                                  title={[lead.recent_activity.content, lead.recent_activity.action].filter(Boolean).join(" · ")}
+                                >
+                                  {lead.recent_activity.content || lead.recent_activity.action || lead.recent_activity.method}
+                                </span>
+                                {lead.recent_activity.createdAt && (
+                                  <span className="block mt-0.5 text-[10px] text-slate-400 dark:text-zinc-500">
+                                    {new Date(lead.recent_activity.createdAt).toLocaleString()}
+                                  </span>
+                                )}
+                              </>
+                            ) : <span className="text-slate-400 italic">No activity yet</span>}
                           </div>
 
                           {/* Actions */}

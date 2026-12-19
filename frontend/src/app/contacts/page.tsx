@@ -4,7 +4,7 @@ import { API_BASE_URL } from "@/config";
 import { useLanguage } from "@/context/LanguageContext";
 import { useRole } from "@/context/RoleContext";
 import { useTenantConfig } from "@/context/TenantConfigContext";
-import React, { useState, useEffect, useRef, Suspense } from "react";
+import React, { useState, useEffect, useRef, useCallback, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -14,7 +14,8 @@ import {
   CornerDownRight, Trash, Edit, AlertCircle, Building2, ExternalLink,
   Briefcase, Star, Check, Upload, Calendar, Clock,
   UserCheck, UserPlus, StickyNote, FileText, CheckCircle2, X,
-  Filter, ArrowUpDown, SlidersHorizontal, RotateCcw, ChevronUp, CalendarClock
+  Filter, ArrowUpDown, SlidersHorizontal, RotateCcw, ChevronUp, CalendarClock,
+  LayoutGrid, Table
 } from "lucide-react";
 
 const getAuthHeaders = (extra: Record<string, string> = {}) => {
@@ -33,6 +34,17 @@ const getAuthHeaders = (extra: Record<string, string> = {}) => {
     ...(uid ? { "X-User-ID": uid } : {}),
   };
 };
+
+interface ContactScheduledFollowUp {
+  id: number;
+  title: string;
+  status: string;
+  due_at?: string | null;
+  due_at_local?: string | null;
+  priority?: string | null;
+  channel?: string | null;
+  owner_name?: string | null;
+}
 
 const ContactRow = ({
   contact,
@@ -85,7 +97,7 @@ const ContactRow = ({
   return (
     <div className="flex flex-col" style={{ marginLeft: depth > 0 ? `${Math.min(depth * 18, 72)}px` : undefined }}>
       <div
-        onClick={() => onSelectContact(contact, "assign")}
+        onClick={() => onSelectContact(contact, "scheduled")}
         className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-white/10 rounded-xl p-3 px-4 shadow-2xs hover:shadow-md hover:border-blue-500/70 dark:hover:border-blue-500/60 transition-all duration-150 group mb-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3.5 cursor-pointer"
       >
         {/* Left: Expander + Depth Icon + Avatar + Info */}
@@ -138,6 +150,28 @@ const ContactRow = ({
               {isSearchResult && contact.hierarchy_path && (
                 <span className="text-indigo-500 font-medium">({contact.hierarchy_path})</span>
               )}
+            </div>
+
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+              <Clock className="h-3 w-3 shrink-0 text-slate-400" />
+              <span className="shrink-0 font-semibold">Recent Activity:</span>
+              {contact.recent_activity ? (
+                <span
+                  className="min-w-0 truncate"
+                  title={[
+                    contact.recent_activity.content,
+                    contact.recent_activity.action,
+                    contact.recent_activity.createdAt
+                      ? new Date(contact.recent_activity.createdAt).toLocaleString()
+                      : null,
+                  ].filter(Boolean).join(" · ")}
+                >
+                  {contact.recent_activity.content || contact.recent_activity.action || contact.recent_activity.method}
+                  {contact.recent_activity.createdAt
+                    ? ` · ${new Date(contact.recent_activity.createdAt).toLocaleDateString()}`
+                    : ""}
+                </span>
+              ) : <span className="italic text-slate-400">No activity yet</span>}
             </div>
 
             {/* Linked Companies / Leads / Business Name Badges */}
@@ -364,6 +398,7 @@ function ContactsPageContent() {
   const [usersList, setUsersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [contactViewMode, setContactViewMode] = useState<"list" | "cards">("list");
 
   // Statistics from server
   const [stats, setStats] = useState({
@@ -399,7 +434,7 @@ function ContactsPageContent() {
   const [tagsMode, setTagsMode] = useState<"any" | "all">("any");
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const [tagSearchQuery, setTagSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"latest" | "oldest" | "name_asc" | "name_desc" | "more_tags" | "less_tags">("latest");
+  const [sortBy, setSortBy] = useState<"latest" | "oldest" | "name_asc" | "name_desc" | "owner_asc" | "owner_desc" | "email_asc" | "more_tags" | "less_tags">("latest");
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   // Edit / Add Modal
@@ -409,7 +444,10 @@ function ContactsPageContent() {
 
   // Quick Action Modal (Assign, Notes, Schedule Follow-up, Schedule Meeting)
   const [selectedContact, setSelectedContact] = useState<any>(null);
-  const [quickActionTab, setQuickActionTab] = useState<"assign" | "notes" | "followup" | "meeting">("assign");
+  const [quickActionTab, setQuickActionTab] = useState<"assign" | "notes" | "scheduled" | "followup" | "meeting">("scheduled");
+  const [contactFollowups, setContactFollowups] = useState<ContactScheduledFollowUp[]>([]);
+  const [contactFollowupsLoading, setContactFollowupsLoading] = useState(false);
+  const [contactFollowupsError, setContactFollowupsError] = useState<string | null>(null);
   const [assignedOwnerId, setAssignedOwnerId] = useState<number | "">("");
   const [newNoteText, setNewNoteText] = useState("");
   // Follow-up state
@@ -679,9 +717,11 @@ function ContactsPageContent() {
     sortBy !== "latest"
   ].filter(Boolean).length;
 
-  const handleOpenContactActions = (contact: any, tab: "assign" | "notes" | "followup" | "meeting" = "assign") => {
+  const handleOpenContactActions = (contact: any, tab: "assign" | "notes" | "scheduled" | "followup" | "meeting" = "scheduled") => {
     setSelectedContact(contact);
     setQuickActionTab(tab);
+    setContactFollowups([]);
+    setContactFollowupsError(null);
     setAssignedOwnerId(contact.owner_id || "");
     setNewNoteText("");
     const name = contact.full_name || `${contact.first_name || ""} ${contact.last_name || ""}`.trim() || "Contact";
@@ -709,6 +749,44 @@ function ContactsPageContent() {
     setMeetingNotes("");
     setActionSuccessMsg(null);
   };
+
+  const fetchContactFollowups = useCallback(async (contactId: number, signal?: AbortSignal) => {
+    setContactFollowupsLoading(true);
+    setContactFollowupsError(null);
+    try {
+      const params = new URLSearchParams({
+        contact_id: String(contactId),
+        scope: "all",
+        limit: "100",
+        sort_by: "nearest",
+      });
+      const res = await fetch(`${API_BASE_URL}/follow-ups?${params.toString()}`, {
+        headers: getAuthHeaders(),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not load this contact’s follow-ups");
+      if (!Array.isArray(data.follow_ups)) throw new Error("The server returned an invalid follow-up list");
+      setContactFollowups(data.follow_ups);
+    } catch (error) {
+      if (signal?.aborted) return;
+      setContactFollowupsError(error instanceof Error ? error.message : "Could not load this contact’s follow-ups");
+    } finally {
+      if (!signal?.aborted) setContactFollowupsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedContact?.id) {
+      setContactFollowups([]);
+      setContactFollowupsError(null);
+      setContactFollowupsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchContactFollowups(Number(selectedContact.id), controller.signal);
+    return () => controller.abort();
+  }, [selectedContact?.id, fetchContactFollowups]);
 
   const handleScheduleFollowup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1005,6 +1083,36 @@ function ContactsPageContent() {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+            <button
+              type="button"
+              onClick={() => setContactViewMode("list")}
+              aria-label="List view"
+              aria-pressed={contactViewMode === "list"}
+              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                contactViewMode === "list"
+                  ? "bg-white text-blue-700 shadow-xs dark:bg-zinc-700 dark:text-blue-300"
+                  : "text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-white"
+              }`}
+              title="List view"
+            >
+              <Table className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setContactViewMode("cards")}
+              aria-label="Cards view"
+              aria-pressed={contactViewMode === "cards"}
+              className={`rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                contactViewMode === "cards"
+                  ? "bg-white text-blue-700 shadow-xs dark:bg-zinc-700 dark:text-blue-300"
+                  : "text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-white"
+              }`}
+              title="Cards view"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+          </div>
           {(!isInstitute || role !== "Admissions") && (
             <Link
               href="/import?target=contacts"
@@ -1328,13 +1436,19 @@ function ContactsPageContent() {
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={sortBy}
-              onChange={e => setSortBy(e.target.value as any)}
+              onChange={e => {
+                setSortBy(e.target.value as typeof sortBy);
+                setPage(1);
+              }}
               className="bg-transparent text-xs font-semibold text-slate-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
             >
               <option value="latest">Latest First (Newest)</option>
               <option value="oldest">Oldest First</option>
               <option value="name_asc">Name (A → Z)</option>
               <option value="name_desc">Name (Z → A)</option>
+              <option value="owner_asc">Salesperson (A → Z)</option>
+              <option value="owner_desc">Salesperson (Z → A)</option>
+              <option value="email_asc">Email (A → Z)</option>
               <option value="more_tags">More Tags (Most Tags)</option>
               <option value="less_tags">Less Tags (Fewest Tags)</option>
             </select>
@@ -1701,7 +1815,7 @@ function ContactsPageContent() {
               </button>
             )}
           </div>
-        ) : (
+        ) : contactViewMode === "cards" ? (
           <div className="space-y-2">
             {contacts.map((contact) => (
               <ContactRow
@@ -1715,6 +1829,101 @@ function ContactsPageContent() {
                 selectedTags={selectedTags}
               />
             ))}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800">
+            <table className="w-full min-w-[900px] text-left text-xs">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-zinc-900 dark:text-zinc-400">
+                <tr>
+                  <th className="px-3 py-2.5 font-bold">Contact</th>
+                  <th className="px-3 py-2.5 font-bold">Company</th>
+                  <th className="px-3 py-2.5 font-bold">Phone</th>
+                  <th className="px-3 py-2.5 font-bold">Email</th>
+                  <th className="px-3 py-2.5 font-bold">Assigned to</th>
+                  <th className="px-3 py-2.5 font-bold">Recent activity</th>
+                  <th className="px-3 py-2.5 text-right font-bold">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                {contacts.map((contact) => {
+                  const contactName = contact.full_name
+                    || `${contact.first_name || ""} ${contact.last_name || ""}`.trim()
+                    || t("contacts.unknown");
+                  const activity = contact.recent_activity;
+                  const activityText = activity?.content || activity?.action || activity?.method;
+                  const company = contact.custom_fields?.business_name || contact.company_name || "—";
+                  const primaryPhone = contact.mobile_number || contact.alternate_number;
+                  return (
+                    <tr
+                      key={contact.id}
+                      onClick={() => handleOpenContactActions(contact, "scheduled")}
+                      className="cursor-pointer bg-white transition hover:bg-blue-50/60 dark:bg-zinc-950 dark:hover:bg-blue-950/20"
+                    >
+                      <td className="px-3 py-3">
+                        <div className="font-semibold text-slate-900 dark:text-white">{contactName}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                          {contact.designation || t("contacts.no_title")}
+                          {contact.children_count > 0 ? ` · ${contact.children_count} sub-contacts` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-slate-600 dark:text-zinc-300">{company}</td>
+                      <td className="px-3 py-3 text-slate-600 dark:text-zinc-300">{primaryPhone || "—"}</td>
+                      <td className="max-w-[200px] truncate px-3 py-3 text-slate-600 dark:text-zinc-300" title={contact.email || ""}>
+                        {contact.email || "—"}
+                      </td>
+                      <td className="px-3 py-3 text-slate-600 dark:text-zinc-300">{contact.owner_name || "Unassigned"}</td>
+                      <td className="max-w-[240px] px-3 py-3 text-slate-600 dark:text-zinc-300">
+                        <span className="block truncate" title={activityText || "No activity yet"}>
+                          {activityText || <span className="italic text-slate-400">No activity yet</span>}
+                        </span>
+                        {activity?.createdAt && (
+                          <span className="mt-0.5 block text-[10px] text-slate-400">
+                            {new Date(activity.createdAt).toLocaleString()}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              handleOpenContactActions(contact, "scheduled");
+                            }}
+                            className="rounded-lg border border-emerald-200 px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                            title="Open contact and scheduled follow-ups"
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              handleEdit(contact);
+                            }}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            title={t("contacts.edit")}
+                          >
+                            <Edit className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              handleDeletePrompt(contact);
+                            }}
+                            className="rounded-lg border border-rose-200 px-2 py-1 text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/50"
+                            title={t("contacts.delete")}
+                          >
+                            <Trash className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -1796,10 +2005,10 @@ function ContactsPageContent() {
               )}
 
               {/* Action Tabs */}
-              <div className="flex border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 pt-2">
+              <div className="flex overflow-x-auto border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 pt-2">
                 <button
                   onClick={() => setQuickActionTab("assign")}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
                     quickActionTab === "assign"
                       ? "border-purple-600 text-purple-600 dark:text-purple-400"
                       : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400"
@@ -1810,7 +2019,7 @@ function ContactsPageContent() {
                 </button>
                 <button
                   onClick={() => setQuickActionTab("notes")}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
                     quickActionTab === "notes"
                       ? "border-amber-600 text-amber-600 dark:text-amber-400"
                       : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400"
@@ -1820,8 +2029,19 @@ function ContactsPageContent() {
                   <span>Notes</span>
                 </button>
                 <button
+                  onClick={() => setQuickActionTab("scheduled")}
+                  className={`flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+                    quickActionTab === "scheduled"
+                      ? "border-indigo-600 text-indigo-600 dark:text-indigo-400"
+                      : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400"
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Scheduled ({contactFollowups.length})</span>
+                </button>
+                <button
                   onClick={() => setQuickActionTab("followup")}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
                     quickActionTab === "followup"
                       ? "border-emerald-600 text-emerald-600 dark:text-emerald-400"
                       : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400"
@@ -1832,7 +2052,7 @@ function ContactsPageContent() {
                 </button>
                 <button
                   onClick={() => setQuickActionTab("meeting")}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
                     quickActionTab === "meeting"
                       ? "border-blue-600 text-blue-600 dark:text-blue-400"
                       : "border-transparent text-slate-500 hover:text-slate-800 dark:text-zinc-400"
@@ -1928,6 +2148,73 @@ function ContactsPageContent() {
                     >
                       <StickyNote className="w-3.5 h-3.5" />
                       <span>{actionSaving ? "Saving Note..." : "Save Note"}</span>
+                    </button>
+                  </div>
+                )}
+
+                {quickActionTab === "scheduled" && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-800 dark:text-zinc-100">Scheduled follow-ups</h4>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                          Existing follow-ups linked to this contact.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void fetchContactFollowups(Number(selectedContact.id))}
+                        disabled={contactFollowupsLoading}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300"
+                      >
+                        Refresh
+                      </button>
+                    </div>
+                    {contactFollowupsLoading ? (
+                      <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 p-5 text-xs text-slate-500 dark:border-zinc-800 dark:text-zinc-400">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+                        Loading scheduled follow-ups…
+                      </div>
+                    ) : contactFollowupsError ? (
+                      <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">
+                        {contactFollowupsError}
+                      </div>
+                    ) : contactFollowups.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500 dark:border-zinc-700 dark:text-zinc-400">
+                        No follow-ups are scheduled for this contact.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {contactFollowups.map(followup => {
+                          const dueAt = followup.due_at_local || followup.due_at;
+                          return (
+                            <div key={followup.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-800/50">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold text-slate-800 dark:text-zinc-100">{followup.title}</div>
+                                  <div className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
+                                    {dueAt ? new Date(dueAt).toLocaleString() : "No due date"}
+                                    {followup.owner_name ? ` · ${followup.owner_name}` : ""}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-zinc-700 dark:text-zinc-300">
+                                  {followup.status}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[10px] text-slate-400">
+                                {[followup.channel, followup.priority].filter(Boolean).join(" · ")}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQuickActionTab("followup")}
+                      className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      Schedule another follow-up
                     </button>
                   </div>
                 )}

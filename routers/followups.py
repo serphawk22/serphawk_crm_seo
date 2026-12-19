@@ -17,8 +17,7 @@ personalized follow-up emails and AI that reads previous notes.
   POST   /followups/scan                 run the AI note scanner for one record now
 
 Access mirrors the Inbox (routers/inbox.py): Admin / SuperAdmin / Demo see the whole tenant;
-SalesManager / Employee see follow-ups assigned to or created by them and those on leads they
-own or clients assigned to them; other roles get 403. Identity is still the X-User-ID header
+sales roles see only follow-ups assigned to them; other roles get 403. Identity is still the X-User-ID header
 (AUDIT_REPORT.md §4), so these checks are only as strong as that.
 
 "Overdue" / "due today" are derived from due_at in the viewer's timezone (tz_offset = JS
@@ -39,7 +38,7 @@ from database import (
     AICall, ActivityLog, CallLog, ClientNote, ClientProfile, Contact, ConversationLog, ConversationReply, FollowUp, InboxMessage,
     Lead, LeadNote, Remark, SentEmail, Tenant, User,
 )
-from modules import company_mailer, email_ai, followup_ai
+from modules import company_mailer, email_ai, followup_ai, sales_access
 from modules.whatsapp import send_crm_whatsapp_notification
 from modules import followups_core as core
 from routers import inbox
@@ -73,6 +72,8 @@ def _scope(stmt, v: inbox.Viewer):
     if v.full_access:
         return stmt
     uid = v.user.id
+    if v.role in sales_access.SALES_ROLES:
+        return stmt.where(FollowUp.assigned_to == uid)
     return stmt.where(or_(
         FollowUp.assigned_to == uid, FollowUp.created_by == uid,
         FollowUp.lead_id.in_(select(Lead.id).where(Lead.owner_id == uid)),

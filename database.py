@@ -1959,7 +1959,7 @@ def schema_fingerprint() -> str:
         tbl = SQLModel.metadata.tables[tname]
         cols = sorted((c.name, getattr(c.type, "length", None)) for c in tbl.columns)
         spec.append((tname, cols))
-    payload = _json.dumps({"rev": 3, "tables": spec}, separators=(",", ":")).encode("utf-8")
+    payload = _json.dumps({"rev": 4, "tables": spec}, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -2223,6 +2223,15 @@ def create_db_and_tables():
         "ALTER TABLE students ADD COLUMN course_id INTEGER REFERENCES courses(id)",
         "CREATE INDEX IF NOT EXISTS ix_instructors_course_id ON instructors (course_id)",
         "CREATE INDEX IF NOT EXISTS ix_students_course_id ON students (course_id)",
+        "ALTER TABLE courses ADD COLUMN custom_fields JSON NOT NULL DEFAULT '[]'",
+        "ALTER TABLE batches ADD COLUMN custom_fields JSON NOT NULL DEFAULT '[]'",
+        """CREATE TABLE IF NOT EXISTS course_share_links (
+            course_id INTEGER PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+            tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+            token_hash VARCHAR(64) NOT NULL UNIQUE,
+            created_at TIMESTAMP NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_course_share_links_tenant_id ON course_share_links (tenant_id)",
         "ALTER TABLE contacts ADD COLUMN custom_fields JSON DEFAULT '{}'",
         "ALTER TABLE leads ADD COLUMN space_id INTEGER REFERENCES lead_spaces(id)",
         "CREATE INDEX IF NOT EXISTS ix_leads_space_id ON leads (space_id)",

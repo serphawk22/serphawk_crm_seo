@@ -228,7 +228,7 @@ async def ingest_website_lead(request: Request, session: Session = Depends(get_s
     lead = Lead(
         tenant_id=tenant_id, company_name=company, email=email, phone=phone, website=page_url or None, source=detected_source,
         status="New", industry=service or None, notes="\n".join(lines),
-        ai_analysis_results={"intake_form": {"source": detected_source, "website": host, "form_name": form_name, "page_url": page_url,
+        ai_analysis_results={"website_form": {"source": detected_source, "website": host, "form_name": form_name, "page_url": page_url,
                                               "submitted_at": datetime.now(timezone.utc).isoformat(), "contact_name": full_name,
                                               "email": email or "", "phone": phone or "", "service_requested": service,
                                               "message": message, "custom_fields": custom}},
@@ -245,7 +245,8 @@ async def ingest_website_lead(request: Request, session: Session = Depends(get_s
                         email=email, mobile_number=phone, notes=f"Submitted from {host} ({form_name})"))
     session.add(ClientNote(tenant_id=tenant_id, lead_id=lead.id, author_name=f"{detected_source} form",
                            content=f"{detected_source} submission: {form_name}\n\nMessage:\n\"{message or 'No message.'}\"\n\nAssigned to: {who}"))
-    session.add(ActivityLog(tenant_id=tenant_id, lead_id=lead.id, action=f"{detected_source} lead submitted", method=detected_source,
+    action = "Website form submitted" if detected_source == "Website" else f"{detected_source} lead submitted"
+    session.add(ActivityLog(tenant_id=tenant_id, lead_id=lead.id, action=action, method=detected_source,
                             content=f"A prospect submitted '{form_name}' via {detected_source}. Assigned to {who}."))
     session.commit()
     try:
