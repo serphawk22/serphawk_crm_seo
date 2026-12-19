@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import { useRouter, usePathname } from 'next/navigation';
 import { API_BASE_URL } from '@/config';
 import { isInternalApi } from '@/lib/apiRequest';
+import { isAbortError } from '@/lib/apiNetworkError';
 import { isPublicPage, loginError, postAuthDestination } from '@/lib/authRoutes';
 import { useCompanyBrand } from '@/components/CompanyBoundary';
 
@@ -113,6 +114,7 @@ if (typeof window !== 'undefined' && !(window as any)._fetchPatched) {
     try {
       response = await originalFetch(resource, config);
     } catch (netErr) {
+      if (isAbortError(netErr)) throw netErr;
       console.warn(`[API] Request failed (network): ${typeof resource === 'string' ? resource : '(non-string URL)'}`, netErr instanceof Error ? netErr.message : netErr);
       return new Response(
         JSON.stringify({ ok: false, message: 'Network error. Please try again.', status: 'network_error' }),

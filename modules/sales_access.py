@@ -34,7 +34,7 @@ def criteria():
     return invoice_options + tuple(with_loader_criteria(model, condition, include_aliases=True) for model, condition in (
         (Lead, or_(Lead.owner_id == uid, Lead.created_by == uid)),
         (ClientProfile, or_(ClientProfile.assignedEmployeeId == uid, ClientProfile.created_by == uid)),
-        (Contact, or_(Contact.owner_id == uid, Contact.created_by == uid)),
+        (Contact, Contact.owner_id == uid),
         (CallLog, or_(CallLog.assigned_to.in_(assignees), CallLog.created_by == uid)),
         (ScheduledCall, or_(ScheduledCall.assigned_to.in_(assignees), ScheduledCall.created_by == uid)),
         (AICall, or_(AICall.started_by == uid, AICall.assigned_to.in_(assignees))),

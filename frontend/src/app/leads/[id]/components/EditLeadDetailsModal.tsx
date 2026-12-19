@@ -14,6 +14,11 @@ interface EditLeadDetailsModalProps {
   onSaved: (updatedLead: any) => void;
 }
 
+function readLeadTags(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[;,]/) : [];
+  return Array.from(new Set(values.map((tag) => String(tag).trim()).filter(Boolean)));
+}
+
 export default function EditLeadDetailsModal({
   isOpen,
   onClose,
@@ -32,12 +37,16 @@ export default function EditLeadDetailsModal({
   const [twitterUrl, setTwitterUrl] = useState(lead?.twitter_url || "");
   const [instagramUrl, setInstagramUrl] = useState(lead?.instagram_url || "");
   const [facebookUrl, setFacebookUrl] = useState(lead?.facebook_url || "");
+  const [tags, setTags] = useState<string[]>(() => readLeadTags(
+    (lead?.custom_fields || lead?.customFields || {}).tags,
+  ));
+  const [tagDraft, setTagDraft] = useState("");
 
   const initialCustomFields = () => {
     const cf = lead?.custom_fields || lead?.customFields || {};
     if (typeof cf === "object" && cf !== null && !Array.isArray(cf)) {
       return Object.entries(cf)
-        .filter(([k]) => k !== "sheet_data")
+        .filter(([k]) => k !== "sheet_data" && k.toLowerCase() !== "tags")
         .map(([k, v]) => ({ key: k, value: String(v) }));
     }
     return [];
@@ -59,10 +68,12 @@ export default function EditLeadDetailsModal({
       setInstagramUrl(lead?.instagram_url || "");
       setFacebookUrl(lead?.facebook_url || "");
       const cf = lead?.custom_fields || lead?.customFields || {};
+      setTags(readLeadTags(cf.tags));
+      setTagDraft("");
       if (typeof cf === "object" && cf !== null && !Array.isArray(cf)) {
         setCustomFields(
           Object.entries(cf)
-            .filter(([k]) => k !== "sheet_data" && k !== "is_sample")
+            .filter(([k]) => k !== "sheet_data" && k !== "is_sample" && k.toLowerCase() !== "tags")
             .map(([k, v]) => ({ key: k, value: String(v) }))
         );
       } else {
@@ -73,6 +84,17 @@ export default function EditLeadDetailsModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  const addTags = (rawTags: string) => {
+    const newTags = readLeadTags(rawTags);
+    if (newTags.length) {
+      setTags((current) => Array.from(new Set([
+        ...current,
+        ...newTags.filter((tag) => !current.some((existing) => existing.toLowerCase() === tag.toLowerCase())),
+      ])));
+      setTagDraft("");
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -85,7 +107,9 @@ export default function EditLeadDetailsModal({
       const cfObj = customFields.reduce((acc, curr) => {
         if (curr.key.trim()) acc[curr.key.trim()] = curr.value.trim();
         return acc;
-      }, {} as Record<string, string>);
+      }, {} as Record<string, unknown>);
+      if (tags.length) cfObj.tags = tags;
+      else delete cfObj.tags;
 
       const payload: Record<string, any> = {
         company_name: lead.company_name,
@@ -188,6 +212,40 @@ export default function EditLeadDetailsModal({
                   className="w-full text-xs bg-slate-50 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-2 flex items-center gap-1.5">
+              <Tag size={12} className="text-indigo-500" /> Lead Tags
+            </label>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {tags.map((tag) => (
+                <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  {tag}
+                  <button type="button" aria-label={`Remove ${tag} tag`} onClick={() => setTags((current) => current.filter((value) => value !== tag))}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={tagDraft}
+                onChange={(event) => setTagDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === ",") {
+                    event.preventDefault();
+                    addTags(tagDraft);
+                  }
+                }}
+                placeholder="Add a tag"
+                className="flex-1 text-xs bg-slate-50 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button type="button" onClick={() => addTags(tagDraft)} disabled={!tagDraft.trim()} className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold disabled:opacity-40">
+                Add
+              </button>
             </div>
           </div>
 

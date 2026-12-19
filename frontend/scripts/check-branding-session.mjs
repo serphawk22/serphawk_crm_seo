@@ -13,13 +13,19 @@ const roleSource = fs.readFileSync('src/context/RoleContext.tsx', 'utf8');
 const roleCompiled = ts.transpileModule(roleSource, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
 } }).outputText;
+const layoutSource = fs.readFileSync('src/app/layout.tsx', 'utf8');
+const networkErrorCompiled = ts.transpileModule(fs.readFileSync('src/lib/apiNetworkError.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const networkErrorModule = { exports: {} };
+new Function('module', 'exports', networkErrorCompiled)(networkErrorModule, networkErrorModule.exports);
 const apiCompiled = ts.transpileModule(fs.readFileSync('src/lib/apiRequest.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 const apiModule = { exports: {} };
 new Function('module', 'exports', apiCompiled)(apiModule, apiModule.exports);
 
-function mountCard({ legacyToken, readStatus = 200 } = {}) {
+function mountCard({ legacyToken, readStatus = 200, fetchError } = {}) {
   const store = new Map([
     ['crm_user', JSON.stringify({ id: 7, role: 'Admin', tenant_id: 2 })],
     ['crm_token', 'current-signed-session'],
@@ -43,6 +49,7 @@ function mountCard({ legacyToken, readStatus = 200 } = {}) {
   const configured = { smtp_host: 'smtp.test.invalid', smtp_port: 587, smtp_user: 'mail@test.invalid',
     from_name: 'Test company', from_email: 'mail@test.invalid', has_password: true, encrypted: true };
   const nativeFetch = async (url, init = {}) => {
+    if (fetchError) throw fetchError;
     const headers = new Headers(init.headers);
     const authorization = headers.get('Authorization');
     const status = authorization === 'Bearer current-signed-session' ? readStatus : 401;
@@ -55,6 +62,7 @@ function mountCard({ legacyToken, readStatus = 200 } = {}) {
     if (name === '@/context/LanguageContext') return { useLanguage: () => ({ t: key => key, language: 'en' }) };
     if (name === '@/config') return { API_BASE_URL: 'https://api.test.invalid' };
     if (name === '@/lib/apiRequest') return apiModule.exports;
+    if (name === '@/lib/apiNetworkError') return networkErrorModule.exports;
     if (name === '@/lib/authRoutes') return {};
     if (name === '@/components/CompanyBoundary') return {};
     if (name === '@/lib/emailConfirm') return { emailTriggerInfo: () => null };
@@ -152,4 +160,21 @@ test('a genuinely unauthorized signed session still logs out', async () => {
   assert.equal(card.calls[0].status, 401);
   assert.ok(!card.store.has('crm_user'));
   assert.ok(!card.store.has('crm_token'));
+});
+
+test('aborted requests stay aborted while genuine network failures remain 503 responses', async () => {
+  const abortError = new DOMException('The operation was aborted.', 'AbortError');
+  const aborted = mountCard({ fetchError: abortError });
+  await assert.rejects(() => aborted.request('https://api.test.invalid/settings/email'), error => error === abortError);
+  assert.ok(aborted.store.has('crm_token'));
+
+  const failed = mountCard({ fetchError: new TypeError('fetch failed') });
+  const response = await failed.request('https://api.test.invalid/settings/email');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).status, 'network_error');
+  assert.ok(failed.store.has('crm_token'));
+});
+
+test('the layout fetch interceptor also preserves aborted requests', () => {
+  assert.match(layoutSource, /isAbortError\(netErr\)/);
 });

@@ -30,7 +30,10 @@ import { leadStages, scheduleStage, type ScheduleStage } from "@/lib/leadWorkflo
 interface Lead {
   id: number;
   company_name: string;
-  ai_analysis_results?: { website_form?: { form_name?: string; page_url?: string } } | null;
+  ai_analysis_results?: {
+    website_form?: { form_name?: string; page_url?: string };
+    intake_form?: { form_name?: string; page_url?: string };
+  } | null;
   website?: string | null;
   industry?: string | null;
   course_interest_id?: number | null;
@@ -68,6 +71,57 @@ interface Lead {
   follow_up_needed?: boolean | null;
   next_follow_up_at?: string | null;
   follow_up_reason?: string | null;
+  last_activity?: string | null;
+  last_contacted_at?: string | null;
+  recent_activity?: {
+    action?: string | null;
+    content?: string | null;
+    method?: string | null;
+    createdAt?: string | null;
+  } | null;
+  custom_fields?: Record<string, unknown> | null;
+  customFields?: Record<string, unknown> | null;
+}
+
+function normalizeCustomFieldKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function getLeadCustomField(lead: Lead, keys: string[]): unknown {
+  const fields = lead.custom_fields || lead.customFields;
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return undefined;
+
+  const normalizedKeys = new Set(keys.map(normalizeCustomFieldKey));
+  const match = Object.entries(fields).find(([key]) => normalizedKeys.has(normalizeCustomFieldKey(key)));
+  return match?.[1];
+}
+
+function getLeadCustomStage(lead: Lead): string {
+  const value = getLeadCustomField(lead, ["stage", "pipeline_stage", "opportunity_stage", "lead_stage"]);
+  return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+}
+
+function getLeadLastContactedDate(lead: Lead): Date | null {
+  const customValue = getLeadCustomField(lead, [
+    "last_contacted",
+    "last_contacted_at",
+    "last_contact_date",
+    "last_contact",
+    "last_activity_date",
+  ]);
+  const candidates = [
+    customValue,
+    lead.last_contacted_at,
+    lead.last_activity,
+    lead.latest_call_at,
+  ];
+
+  for (const value of candidates) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return date;
+  }
+  return null;
 }
 
 function validatePhoneInput(raw: string): string | null {
@@ -105,16 +159,6 @@ export interface LeadSpaceItem {
   sort_order: number;
   stages: LeadStageItem[];
   leads_count?: number;
-}
-
-interface ActivityLogEntry {
-  id: number;
-  action: string;
-  method: string;
-  content: string;
-  details?: string;
-  leadId: number;
-  createdAt: string;
 }
 
 const INDUSTRIES = [
@@ -183,13 +227,13 @@ function LeadShimmerList({ count = 8 }: { count?: number }) {
 
       {/* Desktop Shimmer */}
       <div className="hidden lg:block overflow-x-auto scrollbar-thin">
-        <div className="min-w-[1360px] space-y-2.5">
+        <div className="min-w-[1760px] space-y-2.5">
           {Array.from({ length: count }).map((_, i) => (
             <div
               key={i}
               className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-3 sm:px-4 sm:py-2.5 animate-pulse"
             >
-              <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(130px,1fr)_minmax(140px,1.1fr)_minmax(200px,1.5fr)] gap-4 items-center">
+              <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 items-center">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-slate-200 dark:bg-zinc-800 shrink-0" />
                   <div className="space-y-1.5 flex-1 min-w-0">
@@ -208,6 +252,8 @@ function LeadShimmerList({ count = 8 }: { count?: number }) {
                 <div className="h-7 bg-slate-200 dark:bg-zinc-800 rounded-lg w-28" />
                 <div className="h-6 bg-slate-200 dark:bg-zinc-800 rounded-md w-24" />
                 <div className="h-7 bg-slate-200 dark:bg-zinc-800 rounded-md w-28" />
+                <div className="h-7 bg-slate-200 dark:bg-zinc-800 rounded-md w-24" />
+                <div className="h-6 bg-slate-200 dark:bg-zinc-800 rounded-md w-24" />
                 <div className="flex items-center justify-end gap-1.5">
                   <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-zinc-800" />
                   <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-zinc-800" />
@@ -280,9 +326,10 @@ export default function LeadsPage() {
   const [currentView, setCurrentView] = useState<ViewType>('kanban');
   const [sampleStats, setSampleStats] = useState<{ has_sample_data: boolean; sample_leads_count: number } | null>(null);
   const [sampleBusy, setSampleBusy] = useState(false);
-  const [activities, setActivities] = useState<ActivityLogEntry[]>([]);
   const [sortOption, setSortOption] = useState<string>("recent");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
+  const [customStageFilter, setCustomStageFilter] = useState<string>("All");
+  const [lastContactFilter, setLastContactFilter] = useState<string>("All");
   const [sourceFilter, setSourceFilter] = useState<string>("All");
   const [industryFilter, setIndustryFilter] = useState<string>("All");
   const [dealValueFilter, setDealValueFilter] = useState<string>("All");
@@ -297,6 +344,10 @@ export default function LeadsPage() {
   const [followUpTarget, setFollowUpTarget] = useState<FollowUpTarget | null>(null);
   const [callTarget, setCallTarget] = useState<LeadCallTarget | null>(null);
   const [employees, setEmployees] = useState<{ id: number; name: string }[]>([]);
+  const customStageOptions = useMemo(
+    () => Array.from(new Set(leads.map(getLeadCustomStage).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    [leads],
+  );
   const [autoAssigning, setAutoAssigning] = useState(false);
   const [autofillUrl, setAutofillUrl] = useState("");
   const [autofilling, setAutofilling] = useState(false);
@@ -523,7 +574,6 @@ export default function LeadsPage() {
       fetchLeads(false, null);
     };
     initLeadSpaces();
-    fetchActivities();
     fetchEmployees();
     fetchSampleStatus();
   }, []);
@@ -551,21 +601,6 @@ export default function LeadsPage() {
       window.history.replaceState({}, "", "/leads");
     }
   }, []);
-
-  const fetchActivities = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_BASE_URL}/activities`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setActivities((data.activities || []).filter((a: any) => a.lead_id));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   const fetchLeads = async (forceFull = false, spaceIdOverride?: number | null) => {
     if (leads.length === 0) setLoading(true);
@@ -683,6 +718,12 @@ export default function LeadsPage() {
   };
 
   const filtered = useMemo(() => {
+    const now = Date.now();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
+    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+
     let result = leads.filter(l => {
       const q = searchQuery.toLowerCase();
       const matchSearch = !q || (l.company_name || "").toLowerCase().includes(q)
@@ -694,6 +735,16 @@ export default function LeadsPage() {
         || (l.source || "").toLowerCase().includes(q);
       const matchStatus = statusFilter === "All"
         || (statusFilter === "Converted" ? l.is_converted : l.status === statusFilter);
+      const customStage = getLeadCustomStage(l);
+      const matchCustomStage = customStageFilter === "All"
+        || customStage.toLowerCase() === customStageFilter.toLowerCase();
+      const lastContacted = getLeadLastContactedDate(l);
+      const matchLastContact = lastContactFilter === "All"
+        || (lastContactFilter === "never" && !lastContacted)
+        || (lastContactFilter === "today" && Boolean(lastContacted && lastContacted >= today))
+        || (lastContactFilter === "7days" && Boolean(lastContacted && lastContacted.getTime() >= sevenDaysAgo))
+        || (lastContactFilter === "30days" && Boolean(lastContacted && lastContacted.getTime() >= thirtyDaysAgo))
+        || (lastContactFilter === "older" && Boolean(lastContacted && lastContacted.getTime() < thirtyDaysAgo));
 
       // Owner filter
       const matchOwner = ownerFilter === "All"
@@ -714,7 +765,8 @@ export default function LeadsPage() {
       else if (dealValueFilter === "25k-100k") matchValue = dv >= 25000 && dv < 100000;
       else if (dealValueFilter === "<25k") matchValue = dv > 0 && dv < 25000;
 
-      return matchSearch && matchStatus && matchOwner && matchSource && matchIndustry && matchValue;
+      return matchSearch && matchStatus && matchCustomStage && matchLastContact
+        && matchOwner && matchSource && matchIndustry && matchValue;
     });
 
     if (sortOption === "recent") {
@@ -736,7 +788,10 @@ export default function LeadsPage() {
     }
 
     return result;
-  }, [leads, searchQuery, statusFilter, sortOption, ownerFilter, sourceFilter, industryFilter, dealValueFilter]);
+  }, [
+    leads, searchQuery, statusFilter, sortOption, ownerFilter, customStageFilter,
+    lastContactFilter, sourceFilter, industryFilter, dealValueFilter,
+  ]);
 
   const openCreate = () => {
     setEditLead(null);
@@ -1022,7 +1077,6 @@ export default function LeadsPage() {
       setNoteLead(null);
       setNoteText("");
       fetchLeads();
-      fetchActivities();
     } catch {
       alert(t("leads.network_error_note"));
     } finally {
@@ -1338,11 +1392,38 @@ export default function LeadsPage() {
             onChange={e => setOwnerFilter(e.target.value)}
             className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/60 dark:border-white/10 focus:outline-none cursor-pointer"
           >
-            <option value="All">All Owners</option>
+            <option value="All">All Salespeople</option>
             <option value="Unassigned">Unassigned</option>
             {employees.map(emp => (
               <option key={emp.id} value={emp.name}>{emp.name}</option>
             ))}
+          </select>
+
+          {/* Imported custom Stage Filter */}
+          <select
+            value={customStageFilter}
+            onChange={e => setCustomStageFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/60 dark:border-white/10 focus:outline-none cursor-pointer"
+            aria-label="Filter by custom stage"
+          >
+            <option value="All">All Stages</option>
+            {customStageOptions.map(stage => (
+              <option key={stage} value={stage}>{stage}</option>
+            ))}
+          </select>
+
+          <select
+            value={lastContactFilter}
+            onChange={e => setLastContactFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/60 dark:border-white/10 focus:outline-none cursor-pointer"
+            aria-label="Filter by last contacted"
+          >
+            <option value="All">Last Contact: All</option>
+            <option value="never">Never Contacted</option>
+            <option value="today">Contacted Today</option>
+            <option value="7days">Last 7 Days</option>
+            <option value="30days">Last 30 Days</option>
+            <option value="older">Older Than 30 Days</option>
           </select>
 
           {/* Source Filter */}
@@ -1371,10 +1452,12 @@ export default function LeadsPage() {
           </select>
 
           {/* Reset Filters Button */}
-          {(ownerFilter !== "All" || sourceFilter !== "All" || dealValueFilter !== "All" || sortOption !== "recent" || statusFilter !== "All" || searchQuery) && (
+          {(ownerFilter !== "All" || customStageFilter !== "All" || lastContactFilter !== "All" || sourceFilter !== "All" || dealValueFilter !== "All" || sortOption !== "recent" || statusFilter !== "All" || searchQuery) && (
             <button
               onClick={() => {
                 setOwnerFilter("All");
+                setCustomStageFilter("All");
+                setLastContactFilter("All");
                 setSourceFilter("All");
                 setDealValueFilter("All");
                 setSortOption("recent");
@@ -1389,6 +1472,7 @@ export default function LeadsPage() {
           )}
 
           <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase">Status</span>
             {["All", ...STATUSES].map(s => {
               const count = s === "All" ? leads.length : leads.filter(l => (l.is_converted ? "Converted" : l.status) === s).length;
               return (
@@ -1731,9 +1815,9 @@ export default function LeadsPage() {
 
               {/* ── DESKTOP TABLE VIEW (Full wide table for lg: screens and up) ── */}
               <div className="hidden lg:block overflow-x-auto scrollbar-thin">
-                <div className="min-w-[1360px] space-y-2">
+                <div className="min-w-[1760px] space-y-2">
                   {/* Subtle column headers for desktop */}
-                  <div className="hidden lg:grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(130px,1fr)_minmax(140px,1.1fr)_minmax(200px,1.5fr)] gap-4 px-4 py-1 text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider items-center">
+                  <div className="hidden lg:grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 px-4 py-1 text-[11px] font-semibold text-slate-400 dark:text-zinc-500 uppercase tracking-wider items-center">
                     <div className="cursor-pointer hover:text-blue-500 truncate" onClick={() => setSortOption(s => s === 'name' ? 'recent' : 'name')}>
                       <LocalizedText text={institute ? "Student & course" : "Company"} /> {sortOption === 'name' ? '↑' : ''}
                     </div>
@@ -1744,9 +1828,10 @@ export default function LeadsPage() {
                     </div>
                     <div className="truncate"><LocalizedText text={"Salesperson"} /></div>
                     <div className="truncate"><LocalizedText text={"Source"} /></div>
-                    <div className="truncate font-bold text-slate-400 dark:text-zinc-400 tracking-wider">
-                      {language === 'es' ? "ETAPAS" : "STAGES"}
-                    </div>
+                    <div className="truncate"><LocalizedText text={"Stage"} /></div>
+                    <div className="truncate"><LocalizedText text={"Status"} /></div>
+                    <div className="truncate"><LocalizedText text={"Last Contacted"} /></div>
+                    <div className="truncate"><LocalizedText text={"Recent Activity"} /></div>
                     <div className="text-right truncate font-bold text-slate-400 dark:text-zinc-400 tracking-wider">
                       {language === 'es' ? "ACCIONES" : "ACTIONS"}
                     </div>
@@ -1762,7 +1847,7 @@ export default function LeadsPage() {
                         onClick={() => router.push(`/leads/${lead.id}`)}
                         className="group rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-3 sm:px-4 sm:py-2.5 shadow-xs hover:border-blue-500/60 dark:hover:border-blue-500/50 hover:shadow-md transition-all duration-150 cursor-pointer"
                       >
-                        <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(130px,1fr)_minmax(140px,1.1fr)_minmax(200px,1.5fr)] gap-4 items-center">
+                        <div className="grid grid-cols-[minmax(220px,2fr)_minmax(180px,1.4fr)_minmax(160px,1.2fr)_minmax(130px,1.1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_minmax(130px,1fr)_minmax(200px,1.5fr)_minmax(200px,1.5fr)] gap-4 items-center">
                           {/* Company & Website */}
                           <div className="min-w-0 flex items-center gap-2.5">
                             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-xs">
@@ -1916,7 +2001,19 @@ export default function LeadsPage() {
                             </span>
                           </div>
 
-                          {/* Stages (Status) */}
+                          {/* Imported custom Stage */}
+                          <div className="min-w-0 overflow-hidden">
+                            {getLeadCustomStage(lead) ? (
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 border border-violet-200/70 dark:border-violet-800/50 truncate max-w-full"
+                                title={getLeadCustomStage(lead)}
+                              >
+                                {getLeadCustomStage(lead)}
+                              </span>
+                            ) : <span className="text-xs text-slate-400 italic">—</span>}
+                          </div>
+
+                          {/* Pipeline status */}
                           <div className="min-w-0" onClick={e => e.stopPropagation()}>
                             <select
                               value={lead.is_converted ? "Converted" : lead.status}
@@ -1930,6 +2027,35 @@ export default function LeadsPage() {
                                 </option>
                               ))}
                             </select>
+                          </div>
+
+                          {/* Last Contacted */}
+                          <div className="min-w-0 text-xs text-slate-600 dark:text-zinc-300">
+                            {(() => {
+                              const lastContacted = getLeadLastContactedDate(lead);
+                              return lastContacted
+                                ? <span title={lastContacted.toLocaleString()}>{lastContacted.toLocaleDateString()}</span>
+                                : <span className="text-slate-400 italic">Never</span>;
+                            })()}
+                          </div>
+
+                          {/* Recent Activity */}
+                          <div className="min-w-0 text-xs text-slate-600 dark:text-zinc-300">
+                            {lead.recent_activity ? (
+                              <>
+                                <span
+                                  className="block truncate font-medium"
+                                  title={[lead.recent_activity.content, lead.recent_activity.action].filter(Boolean).join(" · ")}
+                                >
+                                  {lead.recent_activity.content || lead.recent_activity.action || lead.recent_activity.method}
+                                </span>
+                                {lead.recent_activity.createdAt && (
+                                  <span className="block mt-0.5 text-[10px] text-slate-400 dark:text-zinc-500">
+                                    {new Date(lead.recent_activity.createdAt).toLocaleString()}
+                                  </span>
+                                )}
+                              </>
+                            ) : <span className="text-slate-400 italic">No activity yet</span>}
                           </div>
 
                           {/* Actions */}

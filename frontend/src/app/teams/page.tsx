@@ -24,11 +24,14 @@ interface TeamMember {
   name: string;
   email: string;
   role: string;
+  is_active?: boolean;
   expertise?: string;
   phone?: string;
   stats?: {
     leads_count?: number;
     contacts_count?: number;
+    followups_count?: number;
+    clients_count?: number;
     total_assigned?: number;
     converted_count?: number;
     deals_value?: number;
@@ -73,12 +76,25 @@ interface ActivityItem {
   createdAt: string;
 }
 
+interface AssignmentTransferCounts {
+  leads: number;
+  contacts: number;
+  followups: number;
+  clients: number;
+}
+
 interface MemberStats {
   type: string;
   user?: { id: number; name: string; email?: string; role?: string; expertise?: string };
   total_assigned?: number;
   leads_assigned?: number;
   contacts_count?: number;
+  followups_count?: number;
+  followups_completed_count?: number;
+  followups_overdue_count?: number;
+  followups_today_count?: number;
+  followups_tomorrow_count?: number;
+  followups_upcoming_count?: number;
   students_assigned?: number;
   clients_handling?: number;
   active_handling_count?: number;
@@ -127,6 +143,19 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
 
   const [users, setUsers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showInactive, setShowInactive] = useState(false);
+  const [deactivationTarget, setDeactivationTarget] = useState<TeamMember | null>(null);
+  const [deactivationChoice, setDeactivationChoice] = useState<"keep" | "transfer">("keep");
+  const [deactivationCounts, setDeactivationCounts] = useState<AssignmentTransferCounts>({
+    leads: 0,
+    contacts: 0,
+    followups: 0,
+    clients: 0,
+  });
+  const [deactivationCountsLoaded, setDeactivationCountsLoaded] = useState(false);
+  const [loadingDeactivationCounts, setLoadingDeactivationCounts] = useState(false);
+  const [isDeactivating, setIsDeactivating] = useState(false);
+  const [deactivationError, setDeactivationError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -174,6 +203,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
       total_assigned: u.stats?.total_assigned || 0,
       leads_assigned: u.stats?.leads_count || 0,
       contacts_count: u.stats?.contacts_count || 0,
+      followups_count: u.stats?.followups_count || 0,
       students_assigned: 0,
       leads_converted: u.stats?.converted_count || 0,
       win_rate: u.stats?.win_rate || 0,
@@ -255,10 +285,24 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
     }
   };
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (includeInactive = showInactive) => {
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE_URL}/users?include_stats=true`);
+      const token = localStorage.getItem("token") || localStorage.getItem("crm_token") || localStorage.getItem("access_token");
+      const userStr = localStorage.getItem("crm_user") || localStorage.getItem("user");
+      let uid = "";
+      try {
+        uid = String(JSON.parse(userStr || "{}").id || "");
+      } catch {}
+      const params = new URLSearchParams({ include_summary: "true" });
+      if (includeInactive) params.set("include_deleted", "true");
+      const res = await fetch(`${API_BASE_URL}/users?${params.toString()}`, {
+        credentials: "include",
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(uid ? { "X-User-ID": uid } : {}),
+        },
+      });
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
       setUsers(data.users || []);
@@ -411,6 +455,116 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
     }
   };
 
+  const setMemberActive = async (member: TeamMember) => {
+    if (member.is_active !== false) {
+      setDeactivationTarget(member);
+      setDeactivationChoice("keep");
+      setDeactivationCounts({ leads: 0, contacts: 0, followups: 0, clients: 0 });
+      setDeactivationCountsLoaded(false);
+      setLoadingDeactivationCounts(true);
+      setDeactivationError(null);
+      if (member.stats) {
+        setDeactivationCounts({
+          leads: Number(member.stats.leads_count || 0),
+          contacts: Number(member.stats.contacts_count || 0),
+          followups: Number(member.stats.followups_count || 0),
+          clients: Number(member.stats.clients_count || 0),
+        });
+        setDeactivationCountsLoaded(true);
+        setLoadingDeactivationCounts(false);
+        return;
+      }
+      try {
+        const token = localStorage.getItem("token") || localStorage.getItem("crm_token") || localStorage.getItem("access_token");
+        const userStr = localStorage.getItem("crm_user") || localStorage.getItem("user");
+        let uid = "";
+        try {
+          uid = String(JSON.parse(userStr || "{}").id || "");
+        } catch {}
+        const res = await fetch(`${API_BASE_URL}/users/${member.id}/stats`, {
+          credentials: "include",
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(uid ? { "X-User-ID": uid } : {}),
+          },
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || "Could not load assignment counts");
+        }
+        const stats = await res.json();
+        setDeactivationCounts({
+          leads: Number(stats.leads_assigned || 0),
+          contacts: Number(stats.contacts_count || 0),
+          followups: Number(stats.followups_count || 0),
+          clients: Number(stats.clients_handling || 0),
+        });
+        setDeactivationCountsLoaded(true);
+      } catch (error) {
+        setDeactivationError(error instanceof Error ? error.message : "Could not load assignment counts");
+      } finally {
+        setLoadingDeactivationCounts(false);
+      }
+      return;
+    }
+
+    if (!window.confirm(`Reactivate ${member.name || "this account"}?`)) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/users/${member.id}/restore`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not reactivate account");
+      await fetchUsers(true);
+      window.alert(data.message || "Account reactivated.");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not update account status");
+    }
+  };
+
+  const handleDeactivationCountChange = (kind: keyof AssignmentTransferCounts, value: string) => {
+    const maximum = deactivationCounts[kind];
+    const parsed = Number.parseInt(value, 10);
+    const count = Number.isFinite(parsed) ? Math.min(maximum, Math.max(0, parsed)) : 0;
+    setDeactivationCounts(current => ({ ...current, [kind]: count }));
+  };
+
+  const submitDeactivation = async () => {
+    if (!deactivationTarget) return;
+    setIsDeactivating(true);
+    setDeactivationError(null);
+    try {
+      const token = localStorage.getItem("token") || localStorage.getItem("crm_token") || localStorage.getItem("access_token");
+      const userStr = localStorage.getItem("crm_user") || localStorage.getItem("user");
+      let uid = "";
+      try {
+        uid = String(JSON.parse(userStr || "{}").id || "");
+      } catch {}
+      const res = await fetch(`${API_BASE_URL}/users/${deactivationTarget.id}/deactivate`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(uid ? { "X-User-ID": uid } : {}),
+        },
+        body: JSON.stringify({
+          transfer_assignments: deactivationChoice === "transfer",
+          transfer_counts: deactivationCounts,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not deactivate account");
+      const message = data.message || "Account deactivated.";
+      setDeactivationTarget(null);
+      setShowInactive(true);
+      await fetchUsers(true);
+      window.alert(message);
+    } catch (error) {
+      setDeactivationError(error instanceof Error ? error.message : "Could not deactivate account");
+    } finally {
+      setIsDeactivating(false);
+    }
+  };
+
   // Filter users based on search query and role tabs
   const filteredUsers = useMemo(() => {
     return users.filter(u => {
@@ -436,20 +590,22 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
   }, [users, query, roleFilter]);
 
   // Metric counts
-  const totalCount = users.length;
-  const salesAndAdmissionsCount = users.filter(u => {
+  const activeUsers = users.filter(u => u.is_active !== false);
+  const inactiveCount = users.length - activeUsers.length;
+  const totalCount = activeUsers.length;
+  const salesAndAdmissionsCount = activeUsers.filter(u => {
     const r = (u.role || "").toLowerCase();
     return r.includes("sales") || r.includes("admissions") || r === "employee";
   }).length;
-  const instructorsCount = users.filter(u => {
+  const instructorsCount = activeUsers.filter(u => {
     const r = (u.role || "").toLowerCase();
     return r.includes("instructor") || r.includes("faculty") || !!u.expertise;
   }).length;
-  const techCount = users.filter(u => {
+  const techCount = activeUsers.filter(u => {
     const r = (u.role || "").toLowerCase();
     return r.includes("project") || r.includes("intern") || r.includes("dev");
   }).length;
-  const adminsCount = users.filter(u => (u.role || "").toLowerCase().includes("admin")).length;
+  const adminsCount = activeUsers.filter(u => (u.role || "").toLowerCase().includes("admin")).length;
 
   if (loading) {
     return (
@@ -473,7 +629,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                 Team Directory & Organizer
               </h1>
               <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                {users.length} members
+                {totalCount} active members
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
@@ -483,6 +639,20 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
         </div>
 
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showInactive;
+                setShowInactive(next);
+                void fetchUsers(next);
+              }}
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl font-semibold text-xs transition border border-slate-200 dark:border-white/10 shrink-0"
+            >
+              {showInactive ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span>{showInactive ? "Hide inactive" : "Show inactive"}{showInactive && inactiveCount ? ` (${inactiveCount})` : ""}</span>
+            </button>
+          )}
           <Link
             href="/deleted-records?record_type=salesperson"
             className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl font-semibold text-xs transition border border-slate-200 dark:border-white/10 shrink-0"
@@ -504,7 +674,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="bg-white dark:bg-[#111111]/90 rounded-2xl p-3 sm:px-4 border border-slate-200/90 dark:border-white/10 flex items-center justify-between shadow-xs">
           <div>
-            <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Total Members</p>
+            <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Active Accounts</p>
             <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{totalCount}</p>
           </div>
           <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -623,7 +793,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
       {loadError && (
         <div role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between">
           <span>Team accounts could not be loaded.</span>
-          <button type="button" onClick={fetchUsers} className="font-semibold underline ml-2">Try again</button>
+          <button type="button" onClick={() => void fetchUsers()} className="font-semibold underline ml-2">Try again</button>
         </div>
       )}
 
@@ -658,7 +828,10 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                         <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500/20 to-indigo-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
                           {initials}
                         </div>
-                        <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-zinc-950" title="Active Member" />
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-zinc-950 ${u.is_active === false ? "bg-slate-400" : "bg-emerald-500"}`}
+                          title={u.is_active === false ? "Inactive account" : "Active account"}
+                        />
                       </div>
                       <div className="min-w-0">
                         <h3 className="font-bold text-sm text-slate-900 dark:text-white truncate">
@@ -670,9 +843,16 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                       </div>
                     </div>
 
-                    <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 ${badge.color}`}>
-                      {badge.label}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${badge.color}`}>
+                        {badge.label}
+                      </span>
+                      {u.is_active === false && (
+                        <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-slate-300 text-slate-500 dark:border-zinc-600 dark:text-zinc-400">
+                          Inactive
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Contact Information */}
@@ -704,19 +884,19 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                     <div className="flex flex-col items-center justify-center">
                       <span className="text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider block">Assigned</span>
                       <span className="text-xs font-black text-slate-800 dark:text-zinc-200 tabular-nums">
-                        {u.stats?.total_assigned ?? 0}
+                        {u.stats ? u.stats.total_assigned ?? 0 : "—"}
                       </span>
                     </div>
                     <div className="flex flex-col items-center justify-center border-x border-slate-200/60 dark:border-white/10">
                       <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Won / Conv</span>
                       <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                        {u.stats?.converted_count ?? 0}
+                        {u.stats ? u.stats.converted_count ?? 0 : "—"}
                       </span>
                     </div>
                     <div className="flex flex-col items-center justify-center">
                       <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">Meetings</span>
                       <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 tabular-nums">
-                        {u.stats?.meetings_count ?? 0}
+                        {u.stats ? u.stats.meetings_count ?? 0 : "—"}
                       </span>
                     </div>
                   </div>
@@ -764,10 +944,29 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        void setMemberActive(u);
+                      }}
+                      className={`p-1.5 rounded-xl transition border border-transparent shrink-0 ${
+                        u.is_active === false
+                          ? "hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-400 hover:text-emerald-600"
+                          : "hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-400 hover:text-amber-600"
+                      }`}
+                      title={u.is_active === false ? "Reactivate account" : "Deactivate account without changing assignments"}
+                      aria-label={u.is_active === false ? "Reactivate account" : "Deactivate account"}
+                    >
+                      {u.is_active === false ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+
+                  {isAdmin && user?.id !== u.id && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         void removeMember(u);
                       }}
                       className="p-1.5 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 transition border border-transparent hover:border-rose-200 dark:hover:border-rose-800 shrink-0"
-                      title="Remove member (leads transferred fairly)"
+                      title="Remove member and transfer assigned records"
                     >
                       <UserMinus className="w-3.5 h-3.5" />
                     </button>
@@ -1010,7 +1209,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                             : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        Schedule ({(userStats.user_meetings?.length || 0) + (userStats.user_followups?.length || 0)})
+                        Schedule ({(userStats.user_meetings?.length || 0) + (userStats.followups_count || userStats.user_followups?.length || 0)})
                       </button>
                       <button
                         type="button"
@@ -1179,6 +1378,39 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                                 <span className="text-[9px] text-emerald-600/80 block mt-0.5">
                                   {userStats.win_rate ? `${userStats.win_rate}% win` : 'Won'}
                                 </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                              <div className="rounded-xl p-2.5 border border-indigo-200/80 dark:border-indigo-800/40 bg-indigo-50 dark:bg-indigo-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 block">FOLLOW-UPS</span>
+                                <p className="text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">{userStats.followups_count || 0}</p>
+                                <span className="text-[9px] text-indigo-600/80 block">Assigned</span>
+                              </div>
+                              <div className="rounded-xl p-2.5 border border-emerald-200/80 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">COMPLETED</span>
+                                <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">{userStats.followups_completed_count || 0}</p>
+                                <span className="text-[9px] text-emerald-600/80 block">Follow-ups</span>
+                              </div>
+                              <div className="rounded-xl p-2.5 border border-rose-200/80 dark:border-rose-800/40 bg-rose-50 dark:bg-rose-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 block">OVERDUE</span>
+                                <p className="text-lg font-bold text-rose-700 dark:text-rose-300 tabular-nums mt-0.5">{userStats.followups_overdue_count || 0}</p>
+                                <span className="text-[9px] text-rose-600/80 block">Open</span>
+                              </div>
+                              <div className="rounded-xl p-2.5 border border-amber-200/80 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 block">DUE TODAY</span>
+                                <p className="text-lg font-bold text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{userStats.followups_today_count || 0}</p>
+                                <span className="text-[9px] text-amber-600/80 block">Open</span>
+                              </div>
+                              <div className="rounded-xl p-2.5 border border-cyan-200/80 dark:border-cyan-800/40 bg-cyan-50 dark:bg-cyan-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-cyan-600 dark:text-cyan-400 block">DUE TOMORROW</span>
+                                <p className="text-lg font-bold text-cyan-700 dark:text-cyan-300 tabular-nums mt-0.5">{userStats.followups_tomorrow_count || 0}</p>
+                                <span className="text-[9px] text-cyan-600/80 block">Open</span>
+                              </div>
+                              <div className="rounded-xl p-2.5 border border-violet-200/80 dark:border-violet-800/40 bg-violet-50 dark:bg-violet-950/30 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400 block">UPCOMING</span>
+                                <p className="text-lg font-bold text-violet-700 dark:text-violet-300 tabular-nums mt-0.5">{userStats.followups_upcoming_count || 0}</p>
+                                <span className="text-[9px] text-violet-600/80 block">Open</span>
                               </div>
                             </div>
 
@@ -1401,7 +1633,7 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
                           <div className="flex items-center justify-between mb-2">
                             <h3 className="text-xs font-bold text-slate-900 dark:text-zinc-100 uppercase tracking-wider flex items-center gap-1.5">
                               <CalendarClock className="w-3.5 h-3.5 text-blue-500" />
-                              <span>Follow-ups ({userStats.user_followups?.length || 0})</span>
+                              <span>Follow-ups ({userStats.followups_count ?? userStats.user_followups?.length ?? 0})</span>
                             </h3>
                             <Link href="/follow-ups" className="text-[11px] font-semibold text-blue-600 hover:underline">
                               All Follow-ups
@@ -1735,6 +1967,157 @@ function StandardTeamsPage({ institute }: { institute: boolean }) {
           </form>
         </ResponsiveDialog>
       )}
+
+      <AnimatePresence>
+        {deactivationTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onMouseDown={event => {
+              if (event.target === event.currentTarget && !isDeactivating) setDeactivationTarget(null);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="deactivation-title"
+              className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="deactivation-title" className="text-base font-bold text-slate-900 dark:text-white">
+                    Deactivate {deactivationTarget.name || "team member"}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                    Choose what to do with this person’s current assignments. Their account will no longer receive new assignments.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close deactivation dialog"
+                  disabled={isDeactivating}
+                  onClick={() => setDeactivationTarget(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <label className="flex cursor-pointer gap-3 rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+                  <input
+                    type="radio"
+                    name="deactivation-assignment-choice"
+                    value="keep"
+                    checked={deactivationChoice === "keep"}
+                    onChange={() => setDeactivationChoice("keep")}
+                    className="mt-0.5 accent-blue-600"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800 dark:text-zinc-100">Keep assignments as they are</span>
+                    <span className="mt-0.5 block text-xs text-slate-500 dark:text-zinc-400">
+                      Existing records stay with this account; activity and ownership history are preserved.
+                    </span>
+                  </span>
+                </label>
+
+                <label className={`flex gap-3 rounded-xl border p-3 ${
+                  deactivationCountsLoaded
+                    ? "cursor-pointer border-slate-200 dark:border-zinc-700"
+                    : "cursor-not-allowed border-slate-200 opacity-60 dark:border-zinc-700"
+                }`}>
+                  <input
+                    type="radio"
+                    name="deactivation-assignment-choice"
+                    value="transfer"
+                    checked={deactivationChoice === "transfer"}
+                    disabled={!deactivationCountsLoaded || isDeactivating}
+                    onChange={() => setDeactivationChoice("transfer")}
+                    className="mt-0.5 accent-blue-600"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800 dark:text-zinc-100">Transfer selected assignments</span>
+                    <span className="mt-0.5 block text-xs text-slate-500 dark:text-zinc-400">
+                      Chosen records are randomly distributed among active salespeople. Any remaining records stay assigned here.
+                    </span>
+                  </span>
+                </label>
+
+                {loadingDeactivationCounts ? (
+                  <div className="flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-500 dark:bg-zinc-800/60 dark:text-zinc-400">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading current assignment counts…
+                  </div>
+                ) : deactivationCountsLoaded ? (
+                  <div className={`grid grid-cols-2 gap-3 rounded-xl border border-slate-200 p-3 dark:border-zinc-700 ${
+                    deactivationChoice === "transfer" ? "" : "opacity-55"
+                  }`}>
+                    {([
+                      ["leads", "Leads"],
+                      ["contacts", "Contacts"],
+                      ["followups", "Follow-ups"],
+                      ["clients", "Clients"],
+                    ] as const).map(([kind, label]) => (
+                      <label key={kind} className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                        <span className="mb-1 flex items-center justify-between gap-2">
+                          <span>{label}</span>
+                          <span className="font-normal text-slate-400">of {deactivationCounts[kind]}</span>
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={deactivationCounts[kind]}
+                          step={1}
+                          disabled={deactivationChoice !== "transfer" || isDeactivating}
+                          value={deactivationCounts[kind]}
+                          onChange={event => handleDeactivationCountChange(kind, event.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white dark:disabled:bg-zinc-900"
+                        />
+                      </label>
+                    ))}
+                    <p className="col-span-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                      {deactivationChoice === "transfer"
+                        ? `${Object.values(deactivationCounts).reduce((sum, count) => sum + count, 0)} records selected for transfer.`
+                        : "No assignments will be transferred unless you choose the transfer option."}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+
+              {deactivationError && (
+                <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">
+                  {deactivationError}
+                </div>
+              )}
+
+              <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-zinc-800">
+                <button
+                  type="button"
+                  disabled={isDeactivating}
+                  onClick={() => setDeactivationTarget(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeactivating || loadingDeactivationCounts}
+                  onClick={() => void submitDeactivation()}
+                  className="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
+                >
+                  {isDeactivating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {isDeactivating ? "Deactivating…" : "Deactivate account"}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <PageGuide
         pageKey="teams-directory"

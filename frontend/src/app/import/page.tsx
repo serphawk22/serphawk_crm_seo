@@ -12,7 +12,14 @@ import { useSearchParams } from "next/navigation";
 
 type ImportTarget = "leads" | "clients" | "contacts";
 type FailureItem = { row: number; reason: string; data: Record<string, any> };
-type ImportResult = { created: number; merged?: number; skipped: number; errors: string[]; failures?: FailureItem[] };
+type ImportResult = {
+  created: number;
+  merged?: number;
+  skipped: number;
+  created_team_members?: number;
+  errors: string[];
+  failures?: FailureItem[];
+};
 
 const SAMPLE_CSVS: Record<ImportTarget, string> = {
   contacts: `contact_name,phone,email,business_name,created,last_activity,tags,designation,Annual Budget,Preferred Contact Time
@@ -166,6 +173,7 @@ export default function ImportPage() {
     let totalCreated = 0;
     let totalMerged = 0;
     let totalSkipped = 0;
+    let totalTeamMembersCreated = 0;
     const allErrors: string[] = [];
     const allFailures: FailureItem[] = [];
 
@@ -218,6 +226,7 @@ export default function ImportPage() {
           totalCreated += data.created || 0;
           totalMerged += data.merged || 0;
           totalSkipped += data.skipped || 0;
+          totalTeamMembersCreated += data.created_team_members || 0;
           if (data.errors?.length) allErrors.push(...data.errors);
           if (data.failures?.length) allFailures.push(...data.failures);
         }
@@ -239,6 +248,7 @@ export default function ImportPage() {
         created: totalCreated,
         merged: totalMerged,
         skipped: totalSkipped,
+        created_team_members: totalTeamMembersCreated,
         errors: allErrors,
         failures: allFailures
       });
@@ -325,6 +335,8 @@ export default function ImportPage() {
     { col: "industry / sector", desc: "Industry category" },
     { col: "source / lead_source", desc: "Discovery channel (Google Ads, Meta Ads, Web)" },
     { col: "status", desc: "Pipeline stage (New, Contacted, Qualified, etc.)" },
+    { col: "assigned_to / owner / assignee", desc: "Team member name or email; a missing member is added to the team directory by an Admin or Sales Manager." },
+    { col: "assigned_email", desc: "Optional team member email; if omitted for a new member, an address is generated from their name at serphawk.in." },
     { col: "notes / comments", desc: "Inquiry details or custom notes" },
     { col: "+ Any Custom Fields", desc: "Any other column is auto-saved as a custom field!" }
   ];
@@ -669,6 +681,12 @@ export default function ImportPage() {
                 <div className="text-center">
                   <p className="text-3xl font-black text-blue-600">{result.merged}</p>
                   <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Merged Duplicates</p>
+                </div>
+              )}
+              {(result.created_team_members ?? 0) > 0 && (
+                <div className="text-center">
+                  <p className="text-3xl font-black text-indigo-600">{result.created_team_members}</p>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Team Members Added</p>
                 </div>
               )}
               <div className="text-center">

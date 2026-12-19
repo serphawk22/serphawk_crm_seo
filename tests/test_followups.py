@@ -78,6 +78,7 @@ class DBTestCase(unittest.TestCase):
         p = mock.patch.dict(os.environ, {"EMAIL_CREDENTIAL_ENCRYPTION_KEY": KEY})
         p.start()
         self.addCleanup(p.stop)
+        self.enterContext(mock.patch("modules.auto_calling._enqueue"))
         use_engine(self)
         reset_db()
 
@@ -554,9 +555,12 @@ class FollowUpApiTests(ApiTestCase):
         self.assertEqual(self.create(user=ADMIN_T2).status_code, 404)  # other tenant
         self.assertEqual(self.create(lead_id=None, contact_email="").status_code, 400)
         fid = self.create().json()["item"]["id"]
+        assigned_elsewhere = self.create(user=ADMIN, assigned_to=ADMIN).json()["item"]["id"]
         self.assertEqual(self.req("GET", "/followups?view=all", user=OTHER_SALES).json()["total"], 0)
-        self.assertEqual(self.req("GET", "/followups?view=all", user=ADMIN).json()["total"], 1)
+        self.assertEqual(self.req("GET", "/followups?view=all", user=SALES).json()["total"], 1)
+        self.assertEqual(self.req("GET", "/followups?view=all", user=ADMIN).json()["total"], 2)
         self.assertEqual(self.req("PATCH", f"/followups/{fid}", user=OTHER_SALES, json={"title": "x"}).status_code, 404)
+        self.assertEqual(self.req("PATCH", f"/followups/{assigned_elsewhere}", user=SALES, json={"title": "x"}).status_code, 404)
         self.assertEqual(self.req("GET", "/followups?view=all", user=ADMIN_T2).json()["total"], 0)
 
     def test_views_and_summary_separate_overdue_today_upcoming_completed(self):

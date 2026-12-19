@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import Optional, Tuple
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import with_loader_criteria
 from sqlmodel import SQLModel
 
@@ -98,7 +98,10 @@ def user_option(tenant_id: int, current_user_id: Optional[int]):
 @lru_cache(maxsize=2048)
 def criteria_options(tenant_id: int):
     """Cached per tenant: building ~80 option objects per statement cost more than the query itself."""
-    return tuple(
-        with_loader_criteria(model, model.tenant_id == tenant_id, include_aliases=True)
-        for model in tenant_scoped_models()
-    )
+    options = []
+    for model in tenant_scoped_models():
+        criterion = model.tenant_id == tenant_id
+        if model.__tablename__ == "contacts":
+            criterion = and_(criterion, model.hidden_from_tenant.is_(False))
+        options.append(with_loader_criteria(model, criterion, include_aliases=True))
+    return tuple(options)

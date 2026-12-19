@@ -202,13 +202,17 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
 
   const [items, setItems] = useState<FollowUp[]>([]);
   const [counts, setCounts] = useState<Record<Bucket, number>>({ overdue: 0, pending: 0, upcoming: 0, completed: 0 });
+  const [totalMatching, setTotalMatching] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [bucket, setBucket] = useState<Bucket>("pending");
   const [autoPicked, setAutoPicked] = useState(false);
   const [scope, setScope] = useState<"mine" | "all">("all");
   const [search, setSearch] = useState("");
   const [channelFilter, setChannelFilter] = useState<string>("All");
   const [priorityFilter, setPriorityFilter] = useState<string>("All");
-  const [viewMode, setViewMode] = useState<"cards" | "table" | "calendar">("cards");
+  const [dateFilter, setDateFilter] = useState<"all" | "today" | "tomorrow" | "next7days">("all");
+  const [sortBy, setSortBy] = useState<"nearest" | "latest" | "salesperson_asc" | "salesperson_desc" | "priority_high" | "priority_low" | "recently_updated" | "recently_created">("nearest");
+  const [viewMode, setViewMode] = useState<"cards" | "table" | "calendar">("table");
   const [calendarSubView, setCalendarSubView] = useState<"Year" | "Month" | "Week" | "Day" | "Agenda">("Month");
   const [calendarDate, setCalendarDate] = useState<Date>(new Date());
   const [blockedSlots, setBlockedSlots] = useState<any[]>([]);
@@ -333,8 +337,16 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
     }
   };
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  const [serverSearch, setServerSearch] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setServerSearch(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // create / edit state
   const [showForm, setShowForm] = useState(false);
@@ -360,19 +372,45 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const load = useCallback(async (silent = false, signal?: AbortSignal) => {
+  const load = useCallback(async (silent = false, signal?: AbortSignal, appendOffset = 0) => {
     if (!silent) setLoading(true);
+    if (appendOffset > 0) setLoadingMore(true);
+    setLoadError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/follow-ups?scope=${scope}`, { signal });
-      if (res.ok) {
-        const d = await res.json();
-        if (signal?.aborted) return;
-        setItems(Array.isArray(d.follow_ups) ? d.follow_ups : []);
-        setCounts(d.counts || { overdue: 0, pending: 0, upcoming: 0, completed: 0 });
+      const params = new URLSearchParams({
+        scope,
+        bucket,
+        limit: "100",
+        offset: String(appendOffset),
+      });
+      if (serverSearch.trim()) params.set("q", serverSearch.trim());
+      if (channelFilter !== "All") params.set("channel", channelFilter);
+      if (priorityFilter !== "All") params.set("priority", priorityFilter);
+      if (dateFilter !== "all") {
+        params.set("date_filter", dateFilter);
+        params.set("timezone", viewerTz);
       }
-    } catch { /* keep previous */ }
-    if (!signal?.aborted) setLoading(false);
-  }, [scope, user?.id]);
+      params.set("sort_by", sortBy);
+
+      const res = await fetch(`${API_BASE_URL}/follow-ups?${params.toString()}`, { signal });
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      const d = await res.json();
+      if (signal?.aborted) return;
+      const pageItems = Array.isArray(d.follow_ups) ? d.follow_ups : [];
+      setItems(current => appendOffset > 0 ? [...current, ...pageItems] : pageItems);
+      setCounts(d.counts || { overdue: 0, pending: 0, upcoming: 0, completed: 0 });
+      setTotalMatching(typeof d.total === "number" ? d.total : pageItems.length);
+      setHasMore(Boolean(d.has_more));
+    } catch (error) {
+      if (!signal?.aborted) {
+        console.error("Failed to load follow-ups:", error);
+        setLoadError("Unable to load follow-ups. Please refresh to try again.");
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+      if (appendOffset > 0) setLoadingMore(false);
+    }
+  }, [scope, bucket, serverSearch, channelFilter, priorityFilter, dateFilter, sortBy, viewerTz]);
 
   useEffect(() => { const controller = new AbortController(); void load(false, controller.signal); return () => controller.abort(); }, [load, revision]);
 
@@ -447,25 +485,16 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
     });
   }, [items, search, channelFilter, priorityFilter]);
 
-  // Bucket counts reflecting active channel/priority/search filters
-  const displayCounts = useMemo<Record<Bucket, number>>(() => {
-    const hasFilter = channelFilter !== "All" || priorityFilter !== "All" || search.trim().length > 0;
-    if (!hasFilter) return counts;
-    const c: Record<Bucket, number> = { overdue: 0, pending: 0, upcoming: 0, completed: 0 };
-    for (const i of matchedAllBuckets) {
-      if (i.bucket in c) c[i.bucket] += 1;
-    }
-    return c;
-  }, [counts, matchedAllBuckets, channelFilter, priorityFilter, search]);
+  const displayCounts = counts;
 
-  // When a channel/priority filter is picked and the current bucket has 0 matches, jump to the first bucket that has matches.
+  // When a filter is picked and the current bucket has no matches, jump to the first matching bucket.
   useEffect(() => {
     if (loading) return;
-    if (channelFilter === "All" && priorityFilter === "All" && !search.trim()) return;
+    if (channelFilter === "All" && priorityFilter === "All" && dateFilter === "all" && !search.trim()) return;
     if (displayCounts[bucket] > 0) return;
     const next = (["pending", "upcoming", "overdue", "completed"] as Bucket[]).find(b => displayCounts[b] > 0);
     if (next) setBucket(next);
-  }, [channelFilter, priorityFilter, search, displayCounts, bucket, loading]);
+  }, [channelFilter, priorityFilter, dateFilter, search, displayCounts, bucket, loading]);
 
   // Filtered visible items for the active bucket
   const visible = useMemo(() => {
@@ -1063,6 +1092,38 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
                 {p}
               </button>
             ))}
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <label className="flex items-center gap-1.5 text-slate-500 font-semibold whitespace-nowrap">
+              Due date
+              <select
+                value={dateFilter}
+                onChange={e => setDateFilter(e.target.value as typeof dateFilter)}
+                className="rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-slate-700 dark:text-zinc-200"
+              >
+                <option value="all">All dates</option>
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+                <option value="next7days">Next 7 days</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-slate-500 font-semibold whitespace-nowrap">
+              Sort
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                className="rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-slate-700 dark:text-zinc-200"
+              >
+                <option value="nearest">Nearest due</option>
+                <option value="latest">Latest due</option>
+                <option value="salesperson_asc">Salesperson (A → Z)</option>
+                <option value="salesperson_desc">Salesperson (Z → A)</option>
+                <option value="priority_high">Priority (high first)</option>
+                <option value="priority_low">Priority (low first)</option>
+                <option value="recently_updated">Recently updated</option>
+                <option value="recently_created">Recently created (newest first)</option>
+              </select>
+            </label>
           </div>
         </div>
       </div>
@@ -1898,6 +1959,25 @@ function RemindersBoard({ revision = 0 }: { revision?: number }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {loadError && (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+          {loadError}
+        </p>
+      )}
+      {hasMore && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => void load(true, undefined, items.length)}
+            disabled={loadingMore}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:border-orange-400 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+          >
+            {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
+            {loadingMore ? "Loading…" : `Load more (${items.length} of ${totalMatching})`}
+          </button>
         </div>
       )}
 

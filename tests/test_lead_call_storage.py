@@ -118,7 +118,7 @@ class LeadCallStorage(TenantIsolationBase):
 
     def test_disabled_followups_do_not_schedule_from_analysis(self):
         with Session(S.ENGINE) as s:
-            features.set_features(s, 2, {"followups": False})
+            features.set_features(s, 2, {"followups": False, "followup_board": False})
         r = self.create_conversation()
         self.assertEqual(r.status_code, 200, r.text)
         with Session(S.ENGINE) as s:

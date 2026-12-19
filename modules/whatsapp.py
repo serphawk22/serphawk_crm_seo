@@ -1,25 +1,65 @@
 import os
+import logging
+import json
 import requests
 from requests.auth import HTTPBasicAuth
+
+logger = logging.getLogger(__name__)
+
+
+_CRM_EVENT_TITLES = {
+    "lead_added": "🎯 New lead added",
+    "meeting_scheduled": "📅 Meeting scheduled",
+    "followup_created": "🔔 Follow-up created",
+    "lead_followup_added": "📝 Lead follow-up added",
+    "lead_converted": "✅ Lead converted",
+    "leads_imported": "📥 Leads imported",
+}
+
+
+def format_crm_whatsapp_message(event_type: str, details: dict) -> str:
+    """Build a compact notification from the safe, event-specific details supplied by callers."""
+    title = _CRM_EVENT_TITLES.get(event_type, "📣 CRM update")
+    lines = [f"*{title}*"]
+    for key, value in details.items():
+        if value is None or value == "":
+            continue
+        text = " ".join(str(value).split())
+        if len(text) > 240:
+            text = text[:237] + "..."
+        lines.append(f"{key.replace('_', ' ').title()}: {text}")
+    return "\n".join(lines)[:1500]
+
+
+def send_crm_whatsapp_notification(event_type: str, details: dict) -> bool:
+    """Send a plain CRM event alert without an AI or third-party formatting dependency."""
+    return send_whatsapp_message(format_crm_whatsapp_message(event_type, details))
+
 
 def send_whatsapp_message(message: str, to_number: str = None):
     """
     Sends a WhatsApp message using the Twilio API.
-    If keys are missing, falls back to logging to the console.
+    Returns False and logs a warning when WhatsApp is not configured.
     """
     account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
     auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
     twilio_number = os.environ.get("TWILIO_WHATSAPP_NUMBER")
     admin_number = os.environ.get("ADMIN_WHATSAPP_NUMBER")
+    content_sid = os.environ.get("TWILIO_WHATSAPP_CONTENT_SID")
 
     recipient = to_number or admin_number
 
-    if not account_sid or not auth_token or not twilio_number or not recipient:
-        print("====== WHATSAPP NOTIFICATION (MOCK) ======")
-        print(f"To: {recipient or '[ADMIN_WHATSAPP_NUMBER MISSING]'}")
-        print(f"Message:\n{message}")
-        print("==========================================")
-        return
+    missing = [
+        name for name, value in (
+            ("TWILIO_ACCOUNT_SID", account_sid),
+            ("TWILIO_AUTH_TOKEN", auth_token),
+            ("TWILIO_WHATSAPP_NUMBER", twilio_number),
+            ("ADMIN_WHATSAPP_NUMBER", recipient),
+        ) if not value
+    ]
+    if missing:
+        logger.warning("WhatsApp notification skipped; missing configuration: %s", ", ".join(missing))
+        return False
 
     # Twilio requires whatsapp: prefix
     recipient = recipient.replace(" ", "").replace("-", "")
@@ -31,37 +71,27 @@ def send_whatsapp_message(message: str, to_number: str = None):
 
     url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
     
-    payload = {
-        "From": twilio_number,
-        "To": recipient,
-        "Body": message
-    }
+    payload = {"From": twilio_number, "To": recipient}
+    if content_sid:
+        payload["ContentSid"] = content_sid
+        payload["ContentVariables"] = json.dumps({"1": message})
+    else:
+        payload["Body"] = message
     
     try:
         response = requests.post(
-            url, 
-            data=payload, 
-            auth=HTTPBasicAuth(account_sid, auth_token)
+            url,
+            data=payload,
+            auth=HTTPBasicAuth(account_sid, auth_token),
+            timeout=15,
         )
-        resp_json = {}
-        try:
-            resp_json = response.json()
-        except Exception:
-            pass
-        if response.ok:
-            sid = resp_json.get("sid", "?")
-            status = resp_json.get("status", "?")
-            error_code = resp_json.get("error_code")
-            error_msg = resp_json.get("error_message")
-            print(f"Twilio WhatsApp message sent to {recipient} | SID={sid} | status={status}" + 
-                  (f" | error_code={error_code} | error_msg={error_msg}" if error_code else ""))
-        else:
-            print(f"Twilio returned non-2xx {response.status_code}: {response.text}")
-            response.raise_for_status()
-    except Exception as e:
-        print(f"Failed to send Twilio WhatsApp message: {e}")
-        if isinstance(e, requests.exceptions.HTTPError):
-            print(f"Response: {e.response.text}")
+        response.raise_for_status()
+    except requests.exceptions.RequestException as exc:
+        logger.error("Twilio WhatsApp send failed (HTTP status: %s)", getattr(exc.response, "status_code", "unavailable"))
+        return False
+
+    logger.info("Twilio WhatsApp message accepted (HTTP status: %s)", response.status_code)
+    return True
 
 def send_ai_polished_whatsapp_message(event_type: str, raw_data: dict, link: str = None):
     import json

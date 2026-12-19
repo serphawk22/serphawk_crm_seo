@@ -7,14 +7,23 @@ able to pick a tenant by sending X-Tenant-ID.
 """
 import unittest
 
+from fastapi import HTTPException
 from sqlmodel import Session, select, func
 
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
-from database import User, Lead, ClientProfile
+from database import User, Lead, ClientProfile, Contact
 
 
 class ReadIsolation(TenantIsolationBase):
+    def test_contacts_list_fails_closed_without_tenant_context(self):
+        token = self.main.current_tenant_id.set(None)
+        try:
+            with Session(S.ENGINE) as s, self.assertRaises(HTTPException):
+                self.main.get_contacts(session=s)
+        finally:
+            self.main.current_tenant_id.reset(token)
+
     def test_lead_list_only_shows_own_tenant(self):
         for tid in (2, 3, 1):
             r = self.client.get("/leads", headers=self.as_tenant(tid))
@@ -38,8 +47,113 @@ class ReadIsolation(TenantIsolationBase):
         self.assertNotIn("Client of 3", str(rows))
         self.assertNotIn("Client of 1", str(rows))
 
+    def test_contacts_list_only_shows_own_tenant(self):
+        self.main._CONTACTS_TAGS_CACHE.clear()
+        self.main._CONTACTS_STATS_CACHE.clear()
+        with Session(S.ENGINE) as s:
+            for tid in (1, 2, 3):
+                s.add(Contact(
+                    tenant_id=tid,
+                    first_name=f"Contact of {tid}",
+                    full_name=f"Contact of {tid}",
+                    tags=[f"private-{tid}"],
+                ))
+            s.commit()
+
+        for tid in (1, 2, 3):
+            r = self.client.get("/contacts?flat=true", headers=self.as_tenant(tid))
+            self.assertEqual(r.status_code, 200, r.text)
+            names = {c["full_name"] for c in r.json()["contacts"]}
+            self.assertEqual(names, {f"Contact of {tid}"}, f"tenant {tid} saw {names}")
+            tags = self.client.get("/contacts/tags", headers=self.as_tenant(tid))
+            self.assertEqual(tags.status_code, 200, tags.text)
+            self.assertEqual({tag["tag"] for tag in tags.json()["tags"]}, {f"private-{tid}"})
+
+    def test_scmhub_duplicate_contacts_are_hidden_but_allytech_contacts_remain(self):
+        self.main._CONTACTS_TAGS_CACHE.clear()
+        self.main._CONTACTS_STATS_CACHE.clear()
+        with Session(S.ENGINE) as s:
+            hidden = Contact(
+                tenant_id=2,
+                first_name="SCMHub",
+                full_name="SCMHub duplicate",
+                custom_fields={"Contact Id": "scmhub-source-1"},
+                tags=["scmhub-only"],
+                hidden_from_tenant=True,
+            )
+            visible = Contact(
+                tenant_id=2,
+                first_name="Allytech",
+                full_name="Allytech contact",
+                tags=["allytech-only"],
+            )
+            s.add_all([hidden, visible])
+            s.commit()
+            s.refresh(hidden)
+            hidden_id = hidden.id
+
+        response = self.client.get("/contacts?flat=true", headers=self.as_tenant(2))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            {contact["full_name"] for contact in response.json()["contacts"]},
+            {"Allytech contact"},
+        )
+        self.assertEqual(response.json()["stats"]["total"], 1)
+
+        tags = self.client.get("/contacts/tags", headers=self.as_tenant(2))
+        self.assertEqual(tags.status_code, 200, tags.text)
+        self.assertEqual({tag["tag"] for tag in tags.json()["tags"]}, {"allytech-only"})
+
+        report = self.client.get("/reports/contacts", headers=self.as_tenant(2))
+        self.assertEqual(report.status_code, 200, report.text)
+        self.assertEqual(report.json()["total"], 1)
+
+        hidden_detail = self.client.get(f"/contacts/{hidden_id}", headers=self.as_tenant(2))
+        self.assertEqual(hidden_detail.status_code, 404, hidden_detail.text)
+
+    def test_contact_created_in_company_is_assigned_to_that_tenant(self):
+        response = self.client.post(
+            "/contacts",
+            json={"first_name": "Allytech", "last_name": "Only"},
+            headers=self.as_tenant(2),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        contact_id = response.json()["id"]
+        with Session(S.ENGINE) as s:
+            contact = s.get(Contact, contact_id, execution_options={"skip_tenant": True})
+            self.assertEqual(contact.tenant_id, 2)
+
+        other_tenant = self.client.get("/contacts?flat=true", headers=self.as_tenant(3))
+        self.assertEqual(other_tenant.status_code, 200, other_tenant.text)
+        self.assertNotIn(
+            contact_id,
+            {contact["id"] for contact in other_tenant.json()["contacts"]},
+        )
+
+    def test_contact_detail_cannot_cross_tenants(self):
+        with Session(S.ENGINE) as s:
+            contact = Contact(tenant_id=3, first_name="Private", full_name="Private contact")
+            s.add(contact)
+            s.commit()
+            s.refresh(contact)
+            contact_id = contact.id
+
+        r = self.client.get(f"/contacts/{contact_id}", headers=self.as_tenant(2))
+        self.assertEqual(r.status_code, 404, r.text)
+
 
 class WriteIsolation(TenantIsolationBase):
+    def test_unscoped_contact_insert_is_rejected(self):
+        token = self.main.current_tenant_id.set(None)
+        try:
+            with Session(S.ENGINE) as s:
+                s.add(Contact(first_name="Unscoped contact"))
+                with self.assertRaises(HTTPException):
+                    s.commit()
+                s.rollback()
+        finally:
+            self.main.current_tenant_id.reset(token)
+
     def test_cannot_update_other_tenants_lead(self):
         r = self.client.put(f"/leads/{self.leads[3]}", json={"company_name": "Renamed by tenant 2", "status": "Lost", "notes": "pwned"},
                             headers=self.as_tenant(2))

@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
@@ -27,6 +27,7 @@ from .models import Enquiry, IntakeCounter
 from .config import default_form, validate_form, validate_fields
 from .attribution import attribution
 from modules import turnstile_settings
+from modules.whatsapp import send_crm_whatsapp_notification
 
 router = APIRouter(tags=["website-leads"])
 routers = [router]
@@ -214,7 +215,7 @@ def link_or_create(session, tid, enquiry):
     return lead
 
 
-def _submit(body: dict, request: Request):
+def _submit(body: dict, request: Request, background_tasks: BackgroundTasks):
     started = time.monotonic()
     company = public_company()
     tid = company["tenant_id"]
@@ -277,15 +278,22 @@ def _submit(body: dict, request: Request):
         session.add(enquiry)
         notify(session, tid, enquiry, lead.owner_id if lead else None)
         session.commit()
+        if enquiry.new_lead and lead:
+            background_tasks.add_task(send_crm_whatsapp_notification, "lead_added", {
+                "lead_id": lead.id,
+                "lead": lead.company_name or values["name"],
+                "status": lead.status,
+                "source": lead.source,
+            })
         print("[lead-capture] " + json.dumps({"tenant_id": tid, "receipt": enquiry.receipt, "outcome": enquiry.state,
               "duration_ms": round((time.monotonic() - started) * 1000)}))
         return {"success": True, "receipt": enquiry.receipt}
 
 
 @router.post("/internal/lead-capture/submit")
-def submit(body: dict, request: Request):
+def submit(body: dict, request: Request, background_tasks: BackgroundTasks):
     try:
-        return _submit(body, request)
+        return _submit(body, request, background_tasks)
     except SQLAlchemyError:
         # SQLAlchemy exception strings can contain bound contact data. Do not
         # pass those through the legacy global exception logger/response.

@@ -239,6 +239,7 @@ class Webhook(ToolsBase):
 
     def test_closed_when_the_module_is_off_even_with_the_key(self):
         with Session(S.ENGINE) as s:
+            features.set_features(s, 2, {"lead_webhook": False})
             tenant_settings.update_settings(s, 2, {"lead_intake_api_key": KEY2})
         r = self.post()
         self.assertEqual(r.status_code, 403, r.text)

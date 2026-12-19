@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
-from database import ConversationLog, EmailSettings, FollowUp, Lead, LeadNote, Notification, User
+from database import Contact, ConversationLog, EmailSettings, FollowUp, Lead, LeadNote, Notification, User
 from modules import company_mailer, features, tenant_settings
 from modules import followups_core as core
 
@@ -30,6 +30,7 @@ class BoardBase(TenantIsolationBase):
         self.addCleanup(p.stop)
         with Session(S.ENGINE) as s:
             features.set_features(s, 2, {"followup_board": True})
+            features.set_features(s, 3, {"followup_board": False})
             emp = User(email="emp@t2.test", password="x", name="Eve Employee", role="Employee", tenant_id=2)
             emp3 = User(email="emp@t3.test", password="x", name="Tom", role="Employee", tenant_id=3)
             s.add(emp)
@@ -94,11 +95,82 @@ class Access(BoardBase):
     def test_an_employee_only_touches_what_is_theirs(self):
         mine = self.create(self.emp(), lead_id=self.emp_lead).json()["follow_up"]["id"]
         others = self.create(self.admin(), lead_id=self.leads[2]).json()["follow_up"]["id"]
+        assigned_elsewhere_on_my_lead = self.create(
+            self.admin(), owner_id=self.users[2], lead_id=self.emp_lead
+        ).json()["follow_up"]["id"]
         listed = {f["id"] for f in self.client.get("/follow-ups", headers=self.emp()).json()["follow_ups"]}
         self.assertEqual(listed, {mine})
         self.assertEqual(self.client.put(f"/follow-ups/{others}", json={"title": "x"}, headers=self.emp()).status_code, 404)
         self.assertEqual(self.client.delete(f"/follow-ups/{others}", headers=self.emp()).status_code, 404)
+        self.assertEqual(
+            self.client.put(
+                f"/follow-ups/{assigned_elsewhere_on_my_lead}",
+                json={"title": "not mine"},
+                headers=self.emp(),
+            ).status_code,
+            404,
+        )
         self.assertEqual(self.client.post(f"/follow-ups/{mine}/complete", json={}, headers=self.emp()).status_code, 200)
+
+    def test_due_date_filters_and_salesperson_sort(self):
+        now = datetime.now(timezone.utc)
+        with Session(S.ENGINE) as s:
+            first = User(email="a-sales@t2.test", password="x", name="A Sales", role="Employee", tenant_id=2)
+            last = User(email="z-sales@t2.test", password="x", name="Z Sales", role="Employee", tenant_id=2)
+            s.add_all([first, last])
+            s.commit()
+            s.refresh(first)
+            s.refresh(last)
+
+        later = self.create(self.admin(), owner_id=first.id, due_at=iso(now + timedelta(days=2))).json()["follow_up"]
+        earlier = self.create(self.admin(), owner_id=last.id, due_at=iso(now + timedelta(days=1))).json()["follow_up"]
+
+        by_salesperson = self.client.get(
+            "/follow-ups?bucket=all&sort_by=salesperson_asc", headers=self.admin()
+        ).json()["follow_ups"]
+        self.assertEqual([row["owner_name"] for row in by_salesperson], ["A Sales", "Z Sales"])
+
+        by_nearest = self.client.get(
+            "/follow-ups?bucket=all&sort_by=nearest", headers=self.admin()
+        ).json()["follow_ups"]
+        self.assertEqual([row["id"] for row in by_nearest], [earlier["id"], later["id"]])
+
+        tomorrow_response = self.client.get(
+            "/follow-ups?bucket=all&date_filter=tomorrow&timezone=UTC", headers=self.admin()
+        )
+        self.assertEqual(tomorrow_response.status_code, 200, tomorrow_response.text)
+        tomorrow = tomorrow_response.json()["follow_ups"]
+        self.assertEqual([row["id"] for row in tomorrow], [earlier["id"]], tomorrow_response.text)
+
+    def test_follow_ups_can_be_sorted_by_creation_time_newest_first(self):
+        now = datetime.now(timezone.utc)
+        older = self.create(
+            self.admin(),
+            title="Creation order older",
+            due_at=iso(now + timedelta(days=2)),
+        ).json()["follow_up"]
+        newer = self.create(
+            self.admin(),
+            title="Creation order newer",
+            due_at=iso(now + timedelta(days=1)),
+        ).json()["follow_up"]
+        with Session(S.ENGINE) as session:
+            older_row = session.get(FollowUp, older["id"], execution_options={"skip_tenant": True})
+            newer_row = session.get(FollowUp, newer["id"], execution_options={"skip_tenant": True})
+            older_row.created_at = now - timedelta(days=2)
+            newer_row.created_at = now - timedelta(days=1)
+            session.add_all([older_row, newer_row])
+            session.commit()
+
+        response = self.client.get(
+            "/follow-ups?bucket=all&sort_by=recently_created&q=Creation%20order",
+            headers=self.admin(),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [row["id"] for row in response.json()["follow_ups"]],
+            [newer["id"], older["id"]],
+        )
 
     def test_an_employee_cannot_attach_a_follow_up_to_someone_elses_lead(self):
         r = self.create(self.emp(), lead_id=self.leads[2])
@@ -226,6 +298,37 @@ class Lifecycle(BoardBase):
 
 
 class SharedTable(BoardBase):
+    def test_followups_linked_to_contacts_use_the_contacts_phone_fields(self):
+        with Session(S.ENGINE) as s:
+            mobile_contact = Contact(tenant_id=2, first_name="Mobile", mobile_number="555-0101")
+            alternate_contact = Contact(tenant_id=2, first_name="Alternate", alternate_number="555-0102")
+            s.add_all([mobile_contact, alternate_contact])
+            s.commit()
+            s.refresh(mobile_contact)
+            s.refresh(alternate_contact)
+
+        followups = []
+        for contact, title in ((mobile_contact, "Mobile contact"), (alternate_contact, "Alternate contact")):
+            response = self.client.post(
+                "/follow-ups",
+                json={"title": title, "due_at": iso(NOW + timedelta(days=3)), "contact_id": contact.id},
+                headers=self.admin(),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            followups.append(response.json()["follow_up"]["id"])
+
+        response = self.client.get("/follow-ups?bucket=upcoming&limit=1", headers=self.admin())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["counts"]["upcoming"], 2)
+        self.assertEqual(response.json()["total"], 2)
+        self.assertTrue(response.json()["has_more"])
+        next_response = self.client.get("/follow-ups?bucket=upcoming&limit=1&offset=1", headers=self.admin())
+        self.assertEqual(next_response.status_code, 200, next_response.text)
+        self.assertFalse(next_response.json()["has_more"])
+        items = response.json()["follow_ups"] + next_response.json()["follow_ups"]
+        items = {item["id"]: item for item in items}
+        self.assertEqual([items[fid]["phone"] for fid in followups], ["555-0101", "555-0102"])
+
     def test_board_and_email_stack_see_the_same_rows(self):
         fid = self.create(channel="Call", priority="High").json()["follow_up"]["id"]
         stack = self.client.get("/followups", headers=self.admin()).json()["items"]

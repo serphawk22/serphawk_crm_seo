@@ -9,17 +9,17 @@ a thin, translated view of it: same URLs and JSON the board page expects, none o
   completion_note   <-> outcome                  reminder_minutes    <-> due_at - remind_at
   status "In Progress" is an extra open state (core.OPEN_STATES), overdue / upcoming are derived from due_at
 
-Access is the same as /followups (routers/followups.py): Admin / SuperAdmin / Demo see the whole company, SalesManager
-and Employee see what is assigned to or created by them or sits on their leads and clients, other roles get 403. A
-follow-up needs a date (the shared table requires one). The reminders and the overdue notice come from the shared
-scheduler, and the overdue notice is only sent to tenants that have this feature on.
+Access is the same as /followups (routers/followups.py): Admin / SuperAdmin / Demo see the whole company, sales roles
+see only follow-ups assigned to them, and other roles get 403. A follow-up needs a date (the shared table requires
+one). The reminders and the overdue notice come from the shared scheduler, and the overdue notice is only sent to
+tenants that have this feature on.
 """
 import html as _html
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -203,7 +203,8 @@ def _dict(f: FollowUp, maps: Dict[str, dict], now: datetime) -> dict:
     if client:
         cf = client.customFields if isinstance(client.customFields, dict) else {}
         client_phone = getattr(client, "phone", None) or cf.get("phone")
-    phone = (lead.phone if lead else None) or (contact.phone if contact else None) or client_phone or call_phone
+    contact_phone = (contact.mobile_number or contact.alternate_number) if contact else None
+    phone = (lead.phone if lead else None) or contact_phone or client_phone or call_phone
     return {
         "id": f.id, "title": f.title, "notes": f.notes, "channel": _shown(f.channel, CHANNELS, "Email"),
         "priority": _shown(f.priority, PRIORITIES, "Medium"), "status": f.status, "bucket": _bucket(f, now),
@@ -227,7 +228,10 @@ def _one(session: Session, f: FollowUp) -> dict:
 def _scoped(session: Session, v: inbox.Viewer, scope: Optional[str]) -> List[FollowUp]:
     stmt = fu_api._scope(select(FollowUp), v)
     if scope == "mine":
-        stmt = stmt.where((FollowUp.assigned_to == v.user.id) | (FollowUp.created_by == v.user.id))
+        if v.role in fu_api.sales_access.SALES_ROLES:
+            stmt = stmt.where(FollowUp.assigned_to == v.user.id)
+        else:
+            stmt = stmt.where((FollowUp.assigned_to == v.user.id) | (FollowUp.created_by == v.user.id))
     return list(session.exec(stmt).all())
 
 
@@ -330,35 +334,152 @@ def summary(scope: Optional[str] = None, v: inbox.Viewer = Depends(get_viewer), 
 @router.get("/follow-ups")
 def list_followups(bucket: Optional[str] = None, scope: Optional[str] = None, lead_id: Optional[int] = None,
                    client_id: Optional[int] = None, contact_id: Optional[int] = None, q: Optional[str] = None,
+                   channel: Optional[str] = None, priority: Optional[str] = None,
+                   date_filter: Optional[str] = None, timezone_name: Optional[str] = Query(None, alias="timezone"),
+                   sort_by: str = "nearest",
+                   limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
                    v: inbox.Viewer = Depends(get_viewer), session: Session = Depends(get_session)):
+    from sqlalchemy import case, func, or_
+
     try:
         core.sync_existing_call_followups(session, v.tenant_id, lead_id=lead_id)
     except Exception:
         session.rollback()
     now = core.utcnow()
-    rows = _scoped(session, v, scope)
+    stmt = fu_api._scope(select(FollowUp), v)
+    if scope == "mine":
+        if v.role in fu_api.sales_access.SALES_ROLES:
+            stmt = stmt.where(FollowUp.assigned_to == v.user.id)
+        else:
+            stmt = stmt.where((FollowUp.assigned_to == v.user.id) | (FollowUp.created_by == v.user.id))
     if lead_id:
-        rows = [r for r in rows if r.lead_id == lead_id]
+        stmt = stmt.where(FollowUp.lead_id == lead_id)
     if client_id:
-        rows = [r for r in rows if r.client_id == client_id]
+        stmt = stmt.where(FollowUp.client_id == client_id)
     if contact_id:
-        rows = [r for r in rows if r.contact_id == contact_id]
-    counts = {"upcoming": 0, "pending": 0, "overdue": 0, "completed": 0}
-    for r in rows:
-        counts[_bucket(r, now)] += 1
-    if bucket:
-        rows = [r for r in rows if _bucket(r, now) == bucket]
+        stmt = stmt.where(FollowUp.contact_id == contact_id)
+    if channel:
+        stmt = stmt.where(FollowUp.channel == channel.strip().lower())
+    if priority:
+        stmt = stmt.where(FollowUp.priority == priority.strip().lower())
+    if date_filter:
+        if date_filter not in {"today", "tomorrow", "next7days"}:
+            raise HTTPException(status_code=400, detail="Invalid due-date filter")
+        try:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+            tz = ZoneInfo(timezone_name or "UTC")
+        except ZoneInfoNotFoundError as exc:
+            raise HTTPException(status_code=400, detail="Invalid timezone") from exc
+        local_today = datetime.now(tz).date()
+        day_offset = 1 if date_filter == "tomorrow" else 0
+        start_day = local_today + timedelta(days=day_offset)
+        end_day = local_today + timedelta(days=day_offset + (7 if date_filter == "next7days" else 1))
+        start = datetime.combine(start_day, datetime.min.time()).replace(tzinfo=tz).astimezone(timezone.utc)
+        end = datetime.combine(end_day, datetime.min.time()).replace(tzinfo=tz).astimezone(timezone.utc)
+        stmt = stmt.where(FollowUp.due_at >= start, FollowUp.due_at < end)
+    if sort_by not in {
+        "nearest", "latest", "salesperson_asc", "salesperson_desc",
+        "priority_high", "priority_low", "recently_updated", "recently_created",
+    }:
+        raise HTTPException(status_code=400, detail="Invalid follow-up sort")
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        contact_matches = select(Contact.id).where(
+            Contact.tenant_id == v.tenant_id,
+            or_(
+                Contact.full_name.ilike(term), Contact.first_name.ilike(term),
+                Contact.last_name.ilike(term), Contact.mobile_number.ilike(term),
+                Contact.alternate_number.ilike(term),
+            ),
+        )
+        lead_matches = select(Lead.id).where(
+            Lead.tenant_id == v.tenant_id,
+            or_(Lead.company_name.ilike(term), Lead.email.ilike(term), Lead.phone.ilike(term)),
+        )
+        client_matches = select(ClientProfile.id).where(
+            ClientProfile.tenant_id == v.tenant_id,
+            or_(ClientProfile.companyName.ilike(term), ClientProfile.projectName.ilike(term),
+                ClientProfile.contact_person.ilike(term)),
+        )
+        owner_matches = select(User.id).where(
+            User.tenant_id == v.tenant_id,
+            or_(User.name.ilike(term), User.email.ilike(term)),
+        )
+        stmt = stmt.where(or_(
+            FollowUp.title.ilike(term), FollowUp.notes.ilike(term),
+            FollowUp.contact_name.ilike(term), FollowUp.contact_email.ilike(term),
+            FollowUp.company_name.ilike(term), FollowUp.contact_id.in_(contact_matches),
+            FollowUp.lead_id.in_(lead_matches), FollowUp.client_id.in_(client_matches),
+            FollowUp.assigned_to.in_(owner_matches),
+        ))
+
+    matching = stmt.with_only_columns(FollowUp.status, FollowUp.due_at).subquery()
+    completed = matching.c.status.in_((core.DONE, core.CANCELLED))
+    overdue = (~completed) & (matching.c.due_at < now)
+    pending = (~completed) & (matching.c.due_at >= now) & (matching.c.due_at <= now + timedelta(hours=PENDING_WINDOW_HOURS))
+    upcoming = (~completed) & (matching.c.due_at > now + timedelta(hours=PENDING_WINDOW_HOURS))
+    counts_row = session.exec(select(
+        func.count(case((upcoming, 1))),
+        func.count(case((pending, 1))),
+        func.count(case((overdue, 1))),
+        func.count(case((completed, 1))),
+    ).select_from(matching)).one()
+    counts = dict(zip(("upcoming", "pending", "overdue", "completed"), counts_row))
+
+    total = counts.get(bucket, sum(counts.values())) if bucket in counts else sum(counts.values())
+    if bucket == "completed":
+        stmt = stmt.where(FollowUp.status.in_((core.DONE, core.CANCELLED)))
+    elif bucket == "overdue":
+        stmt = stmt.where(~FollowUp.status.in_((core.DONE, core.CANCELLED)), FollowUp.due_at < now)
+    elif bucket == "pending":
+        stmt = stmt.where(~FollowUp.status.in_((core.DONE, core.CANCELLED)),
+                          FollowUp.due_at >= now,
+                          FollowUp.due_at <= now + timedelta(hours=PENDING_WINDOW_HOURS))
+    elif bucket == "upcoming":
+        stmt = stmt.where(~FollowUp.status.in_((core.DONE, core.CANCELLED)),
+                          FollowUp.due_at > now + timedelta(hours=PENDING_WINDOW_HOURS))
+    if sort_by == "latest":
+        stmt = stmt.order_by(FollowUp.due_at.desc(), FollowUp.id.desc())
+    elif sort_by in {"salesperson_asc", "salesperson_desc"}:
+        owner_name = select(User.name).where(User.id == FollowUp.assigned_to).scalar_subquery()
+        owner_order = func.lower(func.coalesce(owner_name, ""))
+        stmt = stmt.order_by(
+            case((FollowUp.assigned_to.is_(None), 1), else_=0),
+            owner_order.desc() if sort_by == "salesperson_desc" else owner_order.asc(),
+            FollowUp.due_at.asc(),
+        )
+    elif sort_by in {"priority_high", "priority_low"}:
+        priority_order = case(
+            (FollowUp.priority == "urgent", 0),
+            (FollowUp.priority == "high", 1),
+            (FollowUp.priority == "medium", 2),
+            (FollowUp.priority == "low", 3),
+            else_=4,
+        )
+        stmt = stmt.order_by(
+            priority_order.asc() if sort_by == "priority_high" else priority_order.desc(),
+            FollowUp.due_at.asc(),
+        )
+    elif sort_by == "recently_updated":
+        stmt = stmt.order_by(FollowUp.updated_at.desc(), FollowUp.id.desc())
+    elif sort_by == "recently_created":
+        stmt = stmt.order_by(FollowUp.created_at.desc(), FollowUp.id.desc())
+    elif bucket == "completed":
+        stmt = stmt.order_by(FollowUp.completed_at.desc(), FollowUp.id.desc())
+    else:
+        stmt = stmt.order_by(FollowUp.due_at.asc(), FollowUp.id.asc())
+    rows = session.exec(stmt.offset(offset).limit(limit)).all()
     maps = _maps(session, rows)
     items = [_dict(r, maps, now) for r in rows]
-    if q:
-        needle = q.strip().lower()
-        items = [i for i in items if needle in (i["title"] or "").lower() or needle in (i["entity_name"] or "").lower()
-                 or needle in (i["notes"] or "").lower() or needle in (i["phone"] or "").lower()]
-    if bucket == "completed":
-        items.sort(key=lambda i: i["completed_at"] or "", reverse=True)
-    else:
-        items.sort(key=lambda i: i["due_at"] or "9999")
-    return {"follow_ups": items, "counts": counts, "server_time": _iso_z(now)}
+    return {
+        "follow_ups": items,
+        "counts": counts,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": offset + len(items) < total,
+        "server_time": _iso_z(now),
+    }
 
 
 # ── writing ──────────────────────────────────────────────────────────────────
@@ -422,7 +543,7 @@ def create_followup(body: FollowUpBody, v: inbox.Viewer = Depends(get_viewer), s
         lead_id=body.lead_id if not body.client_id else None, client_id=body.client_id, contact_id=body.contact_id,
         contact_name=_contact_name(contact) if contact else info.get("contact_name"),
         contact_email=(contact.email if contact else None) or info.get("contact_email"),
-        company_name=info.get("label") or (contact.business_name if contact else None) or (_contact_name(contact) if contact else None) or "Contact",
+        company_name=info.get("label") or (_contact_name(contact) if contact else None) or "Contact",
         assigned_to=assignee, created_by=v.user.id, source="manual",
     )
     session.add(f)
