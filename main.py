@@ -10807,13 +10807,13 @@ def get_today_activity_for_task_sheet(
     if raw_date:
         try:
             target_date = datetime.strptime(raw_date, "%Y-%m-%d").date()
-        except ValueError:
-            target_date = datetime.utcnow().date()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="work_date must be YYYY-MM-DD") from exc
     else:
         target_date = datetime.utcnow().date()
 
     start_dt = datetime.combine(target_date, datetime.min.time())
-    end_dt = datetime.combine(target_date, datetime.max.time())
+    end_dt = start_dt + timedelta(days=1)
 
     # 1. Calls today
     call_q = select(CallLog).where(
@@ -10829,7 +10829,7 @@ def get_today_activity_for_task_sheet(
     all_calls = session.exec(call_q).all()
     today_calls = [
         c for c in all_calls
-        if c.createdAt and (start_dt <= _as_naive_utc(c.createdAt) <= end_dt)
+        if c.createdAt and (start_dt <= _as_naive_utc(c.createdAt) < end_dt)
     ]
 
     # 2. Meetings today
@@ -10839,7 +10839,7 @@ def get_today_activity_for_task_sheet(
     all_meets = session.exec(meet_q).all()
     today_meets = [
         m for m in all_meets
-        if m.scheduled_at and (start_dt <= _as_naive_utc(m.scheduled_at) <= end_dt)
+        if m.scheduled_at and (start_dt <= _as_naive_utc(m.scheduled_at) < end_dt)
     ]
 
     # 3. Leads assigned / created today
@@ -10849,14 +10849,14 @@ def get_today_activity_for_task_sheet(
     all_leads = session.exec(lead_q).all()
     created_leads = [
         l for l in all_leads
-        if l.created_at and (start_dt <= _as_naive_utc(l.created_at) <= end_dt)
+        if l.created_at and (start_dt <= _as_naive_utc(l.created_at) < end_dt)
     ]
     converted_leads = [
-        l for l in all_leads
-        if l.is_converted and (
-            (l.created_at and start_dt <= _as_naive_utc(l.created_at) <= end_dt) or
-            (getattr(l, "updated_at", None) and start_dt <= _as_naive_utc(l.updated_at) <= end_dt)
-        )
+        l for l in created_leads
+        if l.is_converted
+        or l.converted_client_id
+        or l.converted_student_id
+        or (l.status or "").strip().lower() in {"converted", "won", "enrolled"}
     ]
 
     # 4. Activity log entries
@@ -10866,7 +10866,7 @@ def get_today_activity_for_task_sheet(
     all_acts = session.exec(act_q).all()
     today_acts = [
         a for a in all_acts
-        if a.createdAt and (start_dt <= _as_naive_utc(a.createdAt) <= end_dt)
+        if a.createdAt and (start_dt <= _as_naive_utc(a.createdAt) < end_dt)
     ]
 
     # 5. Follow-ups and institute records
@@ -10880,16 +10880,16 @@ def get_today_activity_for_task_sheet(
             fu_q = fu_q.where(LeadFollowup.tenant_id == tenant_id)
         all_fus = session.exec(fu_q).all()
         for fu in all_fus:
-            if (fu.created_at and start_dt <= _as_naive_utc(fu.created_at) <= end_dt) or (getattr(fu, "scheduled_date", None) == target_date):
+            if (fu.created_at and start_dt <= _as_naive_utc(fu.created_at) < end_dt) or (getattr(fu, "scheduled_date", None) == target_date):
                 followups_done.append(fu)
 
         enr_q = select(Enrollment).where(Enrollment.enrolled_by == target_uid)
         if tenant_id:
             enr_q = enr_q.where(Enrollment.tenant_id == tenant_id)
-        today_enrollments = [e for e in session.exec(enr_q).all() if e.enrollment_date and start_dt <= _as_naive_utc(e.enrollment_date) <= end_dt]
+        today_enrollments = [e for e in session.exec(enr_q).all() if e.enrollment_date and start_dt <= _as_naive_utc(e.enrollment_date) < end_dt]
 
         pay_q = select(PaymentRecord).where(PaymentRecord.recorded_by == target_uid)
-        today_payments = [p for p in session.exec(pay_q).all() if p.payment_date and start_dt <= _as_naive_utc(p.payment_date) <= end_dt]
+        today_payments = [p for p in session.exec(pay_q).all() if p.payment_date and start_dt <= _as_naive_utc(p.payment_date) < end_dt]
     except Exception:
         pass
 
@@ -10911,7 +10911,7 @@ def get_today_activity_for_task_sheet(
                 ).all()
                 fac_meets_today = [
                     fm for fm in all_fac_meets
-                    if fm.start_at and (start_dt <= _as_naive_utc(fm.start_at) <= end_dt)
+                    if fm.start_at and (start_dt <= _as_naive_utc(fm.start_at) < end_dt)
                 ]
                 all_fac_tasks = fs.exec(
                     select(FacTask).where(
@@ -10922,7 +10922,7 @@ def get_today_activity_for_task_sheet(
                 ).all()
                 fac_tasks_today = [
                     ft for ft in all_fac_tasks
-                    if ft.created_at and (start_dt <= _as_naive_utc(ft.created_at) <= end_dt)
+                    if ft.created_at and (start_dt <= _as_naive_utc(ft.created_at) < end_dt)
                 ]
     except Exception:
         pass
@@ -10939,7 +10939,7 @@ def get_today_activity_for_task_sheet(
 
     if today_meets:
         meet_titles = [m.title or "Client Meeting" for m in today_meets]
-        summary_bullets.append(f"Conducted {len(today_meets)} meeting(s) & demos: {', '.join(meet_titles[:3])}")
+        summary_bullets.append(f"{len(today_meets)} meeting(s) scheduled in CRM: {', '.join(meet_titles[:3])}")
         for m in today_meets:
             proof_bullets.append(f"Meeting: '{m.title}' ({m.meeting_type or 'Meeting'}) - Outcome: {m.outcome or m.status}")
 
@@ -10961,11 +10961,14 @@ def get_today_activity_for_task_sheet(
         for l in created_leads:
             proof_bullets.append(f"Lead: {l.company_name} (Source: {l.source or 'Direct'}, Stage: {l.status})")
 
-    if converted_leads or today_enrollments:
-        tot_conv = len(converted_leads) + len(today_enrollments)
-        summary_bullets.append(f"Converted {tot_conv} lead(s) into active clients / students")
+    if converted_leads:
+        summary_bullets.append(
+            f"{len(converted_leads)} lead(s) created on {target_date.isoformat()} currently have converted status"
+        )
         for l in converted_leads:
-            proof_bullets.append(f"Converted Lead: {l.company_name} (Stage: {l.status})")
+            proof_bullets.append(f"New lead currently marked converted: {l.company_name} (Stage: {l.status})")
+    if today_enrollments:
+        summary_bullets.append(f"Recorded {len(today_enrollments)} enrollment(s) on {target_date.isoformat()}")
         for e in today_enrollments:
             proof_bullets.append(f"Enrollment #{e.id}: Fee ₹{e.total_fee:,.0f}, Advance Paid ₹{e.amount_paid:,.0f}")
 
@@ -11009,17 +11012,20 @@ def get_today_activity_for_task_sheet(
             "calls_count": len(today_calls),
             "meetings_count": len(today_meets),
             "new_leads_count": len(created_leads),
-            "converted_leads_count": len(converted_leads) + len(today_enrollments),
+            "converted_leads_count": len(converted_leads),
+            "enrollments_count": len(today_enrollments),
             "followups_count": len(followups_done),
             "activities_count": len(today_acts),
             "payments_count": len(today_payments),
             "time_spent_minutes": calculated_mins,
         },
         "details": {
+            "conversion_basis": "Current conversion status among leads created on work_date; conversion timestamps are not tracked for CRM leads.",
             "calls": [{"id": c.id, "phone": c.phone_number, "duration": c.duration_seconds, "summary": c.summary} for c in today_calls],
             "meetings": [{"id": m.id, "title": m.title, "status": m.status, "outcome": m.outcome} for m in today_meets],
             "leads": [{"id": l.id, "name": l.company_name, "status": l.status, "source": l.source} for l in created_leads],
             "conversions": [{"id": l.id, "name": l.company_name} for l in converted_leads],
+            "enrollments": [{"id": e.id, "student_id": e.student_id, "total_fee": e.total_fee} for e in today_enrollments],
             "followups": [{"id": fu.id, "type": getattr(fu, "type", "Follow-up"), "status": getattr(fu, "status", "Done")} for fu in followups_done],
         }
     }
@@ -11063,8 +11069,11 @@ def voice_map_task_sheet(body: VoiceMapRequest, session: Session = Depends(get_s
         
     conversions = details.get("conversions", [])
     if conversions:
-        summary_parts.append(f"🏆 Successfully converted {len(conversions)} lead(s) into active accounts / enrolled students.")
-        proof_parts.append(f"• Verified Conversions: {', '.join([str(c.get('name') or 'Converted') for c in conversions[:5]])}")
+        report_date = act_data.get("work_date") or "the selected date"
+        summary_parts.append(
+            f"🏆 {len(conversions)} lead(s) created on {report_date} currently have converted status."
+        )
+        proof_parts.append(f"• Current converted status in the new-lead cohort: {', '.join([str(c.get('name') or 'Converted') for c in conversions[:5]])}")
         
     followups = details.get("followups", [])
     if followups:
@@ -11228,6 +11237,7 @@ def submit_sales_daily_report(
         "meetings_count",
         "new_leads_count",
         "converted_leads_count",
+        "enrollments_count",
         "followups_count",
         "payments_count",
     )
@@ -11284,7 +11294,13 @@ def submit_sales_daily_report(
                 tenant_id=tenant_id,
                 user_id=admin.id,
                 title="Sales daily report submitted",
-                message=f"{salesperson.name or salesperson.email} submitted the CRM activity report for {work_date}.",
+                message=(
+                    f"{salesperson.name or salesperson.email} submitted the CRM report for {work_date}: "
+                    f"{metrics['calls_count']} calls, {metrics['meetings_count']} meetings scheduled, "
+                    f"{metrics['new_leads_count']} new leads, {metrics['converted_leads_count']} converted "
+                    f"leads in that cohort, {metrics['enrollments_count']} enrollments, and "
+                    f"{metrics['payments_count']} payments."
+                ),
                 type="info",
                 link=f"/task-sheet?view=daily-reports&work_date={work_date}&user_id={salesperson.id}",
             )
@@ -25365,6 +25381,8 @@ def get_lead_sent_emails(lead_id: int, session: Session = Depends(get_session)):
 @app.get("/analytics/salesperson/dashboard")
 def get_salesperson_dashboard(
     salesperson_id: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     session: Session = Depends(get_session)
 ):
     actor = _require_roles(session, ["Admin", "SuperAdmin", "SalesManager", "Employee", "Sales", "Demo"])
@@ -25372,15 +25390,41 @@ def get_salesperson_dashboard(
 
     target_id = salesperson_id if (salesperson_id and actor.role in ("Admin", "SuperAdmin", "SalesManager")) else actor.id
     target_user = session.get(User, target_id) if target_id else actor
+    if not target_user or (tenant_id and tenant_id != 1 and target_user.tenant_id != tenant_id):
+        raise HTTPException(status_code=404, detail="Salesperson not found")
+
+    try:
+        start_dt = datetime.strptime(start_date, "%Y-%m-%d") if start_date else None
+        end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1) if end_date else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Report dates must use YYYY-MM-DD") from exc
+    if start_dt and end_dt and end_dt <= start_dt:
+        raise HTTPException(status_code=422, detail="Report end date must not be before its start date")
+
+    def in_report_period(value):
+        if start_dt is None and end_dt is None:
+            return True
+        if value is None:
+            return False
+        report_dt = _as_naive_utc(value)
+        return (start_dt is None or report_dt >= start_dt) and (end_dt is None or report_dt < end_dt)
 
     # 1. Leads assigned to this salesperson
     lead_query = select(Lead).where(Lead.owner_id == target_id)
     if tenant_id and tenant_id != 1:
         lead_query = lead_query.where(Lead.tenant_id == tenant_id)
-    rep_leads = session.exec(lead_query.order_by(Lead.created_at.desc())).all()
+    all_rep_leads = session.exec(lead_query.order_by(Lead.created_at.desc())).all()
+    rep_leads = [
+        lead for lead in all_rep_leads
+        if in_report_period(lead.created_at)
+    ]
 
     assigned_leads_count = len(rep_leads)
-    converted_leads = [l for l in rep_leads if l.is_converted or str(l.status or "").lower() in ("converted", "won", "enrolled")]
+    converted_leads = [
+        lead for lead in rep_leads
+        if lead.is_converted or lead.converted_client_id or lead.converted_student_id
+        or str(lead.status or "").strip().lower() in ("converted", "won", "enrolled")
+    ]
     converted_count = len(converted_leads)
     conversion_rate = round((converted_count / assigned_leads_count * 100), 1) if assigned_leads_count > 0 else 0.0
 
@@ -25389,16 +25433,20 @@ def get_salesperson_dashboard(
     adv_query = select(PaymentRecord).where(PaymentRecord.recorded_by == target_id)
     if tenant_id and tenant_id != 1:
         adv_query = adv_query.where(PaymentRecord.tenant_id == tenant_id)
-    rep_payments = session.exec(adv_query).all()
+    rep_payments = [
+        payment for payment in session.exec(adv_query).all()
+        if in_report_period(payment.payment_date)
+    ]
     advance_collected = sum(float(p.amount or 0.0) for p in rep_payments)
 
     enroll_query = select(Enrollment).where(Enrollment.enrolled_by == target_id)
     if tenant_id and tenant_id != 1:
         enroll_query = enroll_query.where(Enrollment.tenant_id == tenant_id)
-    rep_enrollments = session.exec(enroll_query).all()
+    rep_enrollments = [
+        enrollment for enrollment in session.exec(enroll_query).all()
+        if in_report_period(enrollment.enrollment_date)
+    ]
     total_business_made = sum(max(0.0, float(e.total_fee or 0.0) - float(e.discount or 0.0)) for e in rep_enrollments)
-    if total_business_made == 0.0 and advance_collected > 0.0:
-        total_business_made = advance_collected
 
     # 3. Upcoming Meetings & Follow-ups
     m_query = select(Meeting).where(
@@ -25409,7 +25457,7 @@ def get_salesperson_dashboard(
         m_query = m_query.where(Meeting.tenant_id == tenant_id)
     upcoming_meetings = session.exec(m_query.order_by(Meeting.scheduled_at.asc()).limit(15)).all()
 
-    lead_map = {l.id: l.company_name for l in rep_leads}
+    lead_map = {l.id: l.company_name for l in all_rep_leads}
     meetings_data = []
     for m in upcoming_meetings:
         lead_name = lead_map.get(m.lead_id) or (session.get(Lead, m.lead_id).company_name if m.lead_id else None)
@@ -25426,12 +25474,25 @@ def get_salesperson_dashboard(
 
     # 4. Individual Lead Source Report (Tickets SCM1-423, P1-773, P1-774)
     from collections import defaultdict
-    sources_dict = defaultdict(lambda: {"total": 0, "converted": 0, "advance": 0.0, "leads": []})
+    from addons.business_suite.models import LeadSource
+    source_query = select(LeadSource)
+    if tenant_id and tenant_id != 1:
+        source_query = source_query.where(LeadSource.tenant_id == tenant_id)
+    source_by_id = {source.id: source for source in session.exec(source_query).all()}
+
+    def source_for_lead(lead):
+        source = source_by_id.get(lead.lead_source_id)
+        source_name = (source.name if source else lead.source or "").strip() or "Unattributed"
+        return source.id if source else None, source_name
+
+    sources_dict = defaultdict(lambda: {"source_id": None, "total": 0, "converted": 0, "advance": 0.0, "leads": []})
+    lead_source_by_student = {}
     for l in rep_leads:
-        src = l.source or "Direct / Unknown"
+        source_id, src = source_for_lead(l)
         s_data = sources_dict[src]
+        s_data["source_id"] = source_id
         s_data["total"] += 1
-        is_conv = l.is_converted or str(l.status or "").lower() in ("converted", "won", "enrolled")
+        is_conv = l.is_converted or l.converted_client_id or l.converted_student_id or str(l.status or "").strip().lower() in ("converted", "won", "enrolled")
         if is_conv:
             s_data["converted"] += 1
         s_data["leads"].append({
@@ -25444,12 +25505,24 @@ def get_salesperson_dashboard(
             "city": l.city,
             "country": l.country,
             "created_at": l.created_at.isoformat() if hasattr(l.created_at, "isoformat") else str(l.created_at),
+            "source": src,
         })
+
+    for lead in all_rep_leads:
+        if lead.converted_student_id:
+            source_id, source_name = source_for_lead(lead)
+            lead_source_by_student.setdefault(lead.converted_student_id, (source_id, source_name))
+
+    for payment in rep_payments:
+        source_id, src = lead_source_by_student.get(payment.student_id, (None, "Unattributed"))
+        sources_dict[src]["source_id"] = source_id
+        sources_dict[src]["advance"] += float(payment.amount or 0.0)
 
     lead_sources_report = []
     for src_name, data in sources_dict.items():
         rate = round((data["converted"] / data["total"] * 100), 1) if data["total"] > 0 else 0.0
         lead_sources_report.append({
+            "source_id": data["source_id"],
             "source": src_name,
             "total_leads": data["total"],
             "converted_count": data["converted"],
@@ -25463,12 +25536,15 @@ def get_salesperson_dashboard(
     lead_ids = [l.id for l in rep_leads]
     act_query = select(ActivityLog)
     if lead_ids:
-        act_query = act_query.where(or_(ActivityLog.lead_id.in_(lead_ids[:200]), ActivityLog.user_id == target_id))
+        act_query = act_query.where(or_(ActivityLog.lead_id.in_(lead_ids[:200]), ActivityLog.userId == target_id))
     else:
-        act_query = act_query.where(ActivityLog.user_id == target_id)
+        act_query = act_query.where(ActivityLog.userId == target_id)
     if tenant_id and tenant_id != 1:
         act_query = act_query.where(ActivityLog.tenant_id == tenant_id)
-    activities = session.exec(act_query.order_by(ActivityLog.createdAt.desc()).limit(15)).all()
+    activities = [
+        activity for activity in session.exec(act_query.order_by(ActivityLog.createdAt.desc())).all()
+        if in_report_period(activity.createdAt)
+    ][:15]
 
     return {
         "salesperson": {
@@ -25483,6 +25559,11 @@ def get_salesperson_dashboard(
             "conversion_rate": conversion_rate,
             "advance_collected": advance_collected,
             "total_business_made": total_business_made,
+        },
+        "report_period": {
+            "start_date": start_date,
+            "end_date": end_date,
+            "conversion_basis": "Current conversion status among leads created during the selected period.",
         },
         "upcoming_meetings": meetings_data,
         "lead_sources_report": lead_sources_report,

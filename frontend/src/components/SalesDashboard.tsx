@@ -25,6 +25,9 @@ import {
   MapPin,
   ExternalLink
 } from "lucide-react";
+import {
+  Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis
+} from "recharts";
 import { API_BASE_URL } from "@/config";
 import { useLanguage } from "@/context/LanguageContext";
 import LocalizedText from "@/components/LocalizedText";
@@ -58,9 +61,11 @@ interface LeadRecord {
   city: string | null;
   country: string | null;
   created_at: string;
+  source: string;
 }
 
 interface SourceReportItem {
+  source_id: number | null;
   source: string;
   total_leads: number;
   converted_count: number;
@@ -88,6 +93,11 @@ interface DashboardPayload {
   upcoming_meetings: UpcomingMeeting[];
   lead_sources_report: SourceReportItem[];
   recent_activities: ActivityItem[];
+  report_period: {
+    start_date: string | null;
+    end_date: string | null;
+    conversion_basis: string;
+  };
 }
 
 export function SalesDashboard({ salespersonId, name }: { salespersonId?: number; name?: string }) {
@@ -97,6 +107,8 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "sources" | "activities">("overview");
   const [expandedSource, setExpandedSource] = useState<string | null>(null);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
 
   const loadData = async () => {
     setLoading(true);
@@ -108,6 +120,8 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
 
       const url = new URL(`${API_BASE_URL}/analytics/salesperson/dashboard`, window.location.origin);
       if (salespersonId) url.searchParams.append("salesperson_id", String(salespersonId));
+      if (startDate) url.searchParams.append("start_date", startDate);
+      if (endDate) url.searchParams.append("end_date", endDate);
 
       const res = await fetch(url.toString(), { headers });
       if (!res.ok) throw new Error("Could not load sales dashboard data");
@@ -126,7 +140,7 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
 
   useEffect(() => {
     loadData();
-  }, [salespersonId]);
+  }, [salespersonId, startDate, endDate]);
 
   const kpis = data?.kpis || {
     assigned_leads: 0,
@@ -210,6 +224,44 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
         </div>
       </div>
 
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-[#111111]/90">
+        <div>
+          <label htmlFor="sales-dashboard-start" className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">From</label>
+          <input
+            id="sales-dashboard-start"
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={(event) => setStartDate(event.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+          />
+        </div>
+        <div>
+          <label htmlFor="sales-dashboard-end" className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">To</label>
+          <input
+            id="sales-dashboard-end"
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={(event) => setEndDate(event.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => { setStartDate(""); setEndDate(""); }}
+          disabled={!startDate && !endDate}
+          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300"
+        >
+          All time
+        </button>
+        <span className="ml-auto text-xs text-slate-500 dark:text-zinc-400">
+          {data?.report_period?.start_date || data?.report_period?.end_date
+            ? `${data.report_period.start_date || "Beginning"} – ${data.report_period.end_date || "Today"}`
+            : "All time"}
+        </span>
+      </div>
+
       {/* ── KPI METRICS STRIP ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* KPI 1 */}
@@ -218,7 +270,7 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
           className="group rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-4 shadow-sm hover:border-blue-500/50 hover:shadow-md transition"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Assigned Leads</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">New Leads in Period</span>
             <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
               <Users className="w-4 h-4" />
             </div>
@@ -243,7 +295,7 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
             {kpis.converted_leads}
           </p>
           <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 mt-1 block">
-            Won Deals / Students
+            Currently converted in this new-lead cohort
           </span>
         </div>
 
@@ -441,7 +493,7 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
                 Individual Lead Source Reports & Analytics
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                Breakdown of leads assigned to you by acquisition source, conversion rate, and individual lead records.
+                Leads created in the selected window, current conversion status for that lead cohort, and payments traced through converted students.
               </p>
             </div>
             <Link
@@ -451,6 +503,25 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
               Full Analytics Workspace <ExternalLink className="w-3.5 h-3.5" />
             </Link>
           </div>
+
+          {data?.lead_sources_report?.length ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-4 shadow-sm">
+              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-500 dark:text-zinc-400">Lead volume by source</h3>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.lead_sources_report} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="source" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Bar dataKey="total_leads" name="New leads" fill="#6366f1" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="converted_count" name="Currently converted" fill="#10b981" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          ) : null}
 
           {/* Sources Summary Grid */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -484,6 +555,9 @@ export function SalesDashboard({ salespersonId, name }: { salespersonId?: number
                       className="bg-indigo-600 h-1 rounded-full"
                       style={{ width: `${Math.min(100, item.conversion_rate)}%` }}
                     />
+                  </div>
+                  <div className="mt-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    ₹{item.advance_collected.toLocaleString()} collected
                   </div>
                 </button>
               );

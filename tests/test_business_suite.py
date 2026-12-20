@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from tests import _support as S
 from tests._fixtures import TenantIsolationBase
 from database import Deal, InventoryItem, Lead, User
+from addons.business_suite.models import LeadSource
 from modules import features, presets, tenant_settings
 
 
@@ -153,6 +154,73 @@ class Misc(BusinessSuiteBase):
         r = self.post("/reports/ai/generate", {"prompt": "Compare sales staff performance", "time_range": "12m"})
         self.assertEqual(r.status_code, 200, r.text[:300])
         self.assertEqual(self.get("/reports/ai/quick-prompts").status_code, 200)
+
+    def test_ai_report_custom_period_and_source_chart_are_rep_specific(self):
+        with Session(S.ENGINE) as s:
+            source = LeadSource(tenant_id=2, name="Referral", channel="Referral")
+            s.add(source)
+            s.commit()
+            s.refresh(source)
+            s.add_all([
+                Lead(
+                    tenant_id=2,
+                    owner_id=self.rep_id,
+                    company_name="In-range referral",
+                    lead_source_id=source.id,
+                    source="Referral",
+                    is_converted=True,
+                    created_at=datetime(2025, 6, 14, 12),
+                    updated_at=datetime(2025, 6, 14, 12),
+                ),
+                Lead(
+                    tenant_id=2,
+                    owner_id=self.rep_id,
+                    company_name="Out-of-range referral",
+                    lead_source_id=source.id,
+                    source="Referral",
+                    is_converted=True,
+                    created_at=datetime(2025, 6, 13, 12),
+                    updated_at=datetime(2025, 6, 14, 12),
+                ),
+                Lead(
+                    tenant_id=2,
+                    owner_id=self.rep_id,
+                    company_name="End-boundary referral",
+                    lead_source_id=source.id,
+                    source="Referral",
+                    created_at=datetime(2025, 6, 15, 0),
+                ),
+            ])
+            s.commit()
+
+        response = self.post("/reports/ai/generate", {
+            "prompt": "Referral source performance for this salesperson",
+            "time_range": "custom",
+            "start_date": "2025-06-14",
+            "end_date": "2025-06-14",
+            "rep_id": self.rep_id,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["report_type"], "individual_rep")
+        self.assertEqual(report["target_reps"], [{"id": self.rep_id, "name": "Rep Two"}])
+        self.assertEqual(report["chart_data"]["items"][0]["total_leads"], 1)
+        self.assertEqual(report["chart_data"]["lead_sources"], [{
+            "source": "Referral",
+            "leads": 1,
+            "converted": 1,
+            "salespeople": [{"id": self.rep_id, "name": "Rep Two", "leads": 1, "converted": 1}],
+            "conversion_rate": 100.0,
+        }])
+        self.assertEqual(report["report_period"]["start_date"], "2025-06-14")
+
+        invalid = self.post("/reports/ai/generate", {
+            "prompt": "Report",
+            "time_range": "custom",
+            "start_date": "2025-06-15",
+            "end_date": "2025-06-14",
+        })
+        self.assertEqual(invalid.status_code, 422)
 
     def test_command_center_never_leaks_across_tenants_or_anonymous(self):
         self.assertIn(self.client.get("/command-center/overview").status_code, (401, 403))

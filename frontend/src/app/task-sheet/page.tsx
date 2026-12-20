@@ -83,14 +83,28 @@ interface SalesDailyReport {
   summary: string;
   metrics: Record<string, number>;
   details: {
+    conversion_basis?: string;
     calls?: { id: number; phone?: string | null; duration?: number | null; summary?: string | null }[];
     meetings?: { id: number; title?: string | null; status?: string | null; outcome?: string | null }[];
     leads?: { id: number; name?: string | null; status?: string | null; source?: string | null }[];
     conversions?: { id: number; name?: string | null }[];
+    enrollments?: { id: number; student_id: number; total_fee: number }[];
     followups?: { id: number; type?: string | null; status?: string | null }[];
   };
   created_at: string;
   updated_at: string;
+}
+
+interface SelfSalesReport {
+  report_type: "daily" | "weekly" | "monthly" | "custom";
+  title: string;
+  period_start: string;
+  period_end: string;
+  period: string;
+  summary: string;
+  metrics: Record<string, number>;
+  lead_sources: { source: string; leads: number; converted: number; conversion_rate: number }[];
+  conversion_basis: string;
 }
 
 const todayStr = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -101,7 +115,8 @@ const DAILY_REPORT_METRICS = [
   ["calls_count", "Calls logged"],
   ["meetings_count", "Meetings in CRM"],
   ["new_leads_count", "New leads"],
-  ["converted_leads_count", "Conversions"],
+  ["converted_leads_count", "Converted in new-lead cohort"],
+  ["enrollments_count", "Enrollments"],
   ["followups_count", "Follow-ups recorded"],
   ["payments_count", "Payments recorded"],
 ] as const;
@@ -136,6 +151,11 @@ export default function TaskSheetPage() {
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportSending, setReportSending] = useState(false);
   const [dailyReportSentFor, setDailyReportSentFor] = useState<string | null>(null);
+  const [selfReportPrompt, setSelfReportPrompt] = useState("Generate my daily sales report for today");
+  const [selfReport, setSelfReport] = useState<SelfSalesReport | null>(null);
+  const [selfReportRequest, setSelfReportRequest] = useState("");
+  const [selfReportLoading, setSelfReportLoading] = useState(false);
+  const [selfReportDownloading, setSelfReportDownloading] = useState(false);
 
   // Active view tab for Admin: "oversight" (view all) or "entry" (log a task)
   const [activeTab, setActiveTab] = useState<"oversight" | "entry" | "reports">(isAdmin ? "oversight" : "entry");
@@ -374,6 +394,57 @@ export default function TaskSheetPage() {
       setMessage({ text: error instanceof Error ? error.message : "Could not send the daily report.", type: "error" });
     } finally {
       setReportSending(false);
+    }
+  };
+
+  const handleGenerateSelfSalesReport = async () => {
+    setSelfReportLoading(true);
+    setSelfReport(null);
+    setSelfReportRequest("");
+    setMessage(null);
+    try {
+      const requestPrompt = selfReportPrompt.trim();
+      const res = await fetch(`${API_BASE_URL}/task-sheet/my-sales-report`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ prompt: requestPrompt }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not generate your sales report.");
+      setSelfReport(data);
+      setSelfReportRequest(requestPrompt);
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : "Could not generate your sales report.", type: "error" });
+    } finally {
+      setSelfReportLoading(false);
+    }
+  };
+
+  const handleDownloadSelfSalesReport = async () => {
+    setSelfReportDownloading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/task-sheet/my-sales-report/export`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ prompt: selfReportRequest }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || "Could not download your sales report.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `sales-report-${selfReport?.report_type || "daily"}-${selfReport?.period_start || todayStr()}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : "Could not download your sales report.", type: "error" });
+    } finally {
+      setSelfReportDownloading(false);
     }
   };
 
@@ -1123,7 +1194,7 @@ export default function TaskSheetPage() {
             <div>
               <h2 className="text-base font-black text-slate-900 dark:text-white">Day-wise sales reports</h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-                CRM-recorded calls, meetings, leads, conversions, follow-ups and payments submitted by salespeople.
+                CRM-recorded activity submitted by salespeople. Conversion counts use current status for leads created that day; enrollments and payments use their transaction dates.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1171,12 +1242,18 @@ export default function TaskSheetPage() {
               {dailyReports.map((report) => {
                 const recordGroups = [
                   { label: "Calls", items: (report.details.calls || []).map((call) => `${call.phone || `Call #${call.id}`}${call.summary ? ` — ${call.summary}` : ""}`) },
-                  { label: "Meetings", items: (report.details.meetings || []).map((meeting) => `${meeting.title || `Meeting #${meeting.id}`} — ${meeting.status || "Status not recorded"}${meeting.outcome ? ` — ${meeting.outcome}` : ""}`) },
+                  { label: "Meetings scheduled in CRM", items: (report.details.meetings || []).map((meeting) => `${meeting.title || `Meeting #${meeting.id}`} — ${meeting.status || "Status not recorded"}${meeting.outcome ? ` — ${meeting.outcome}` : ""}`) },
                   { label: "New leads", items: (report.details.leads || []).map((lead) => `${lead.name || `Lead #${lead.id}`} — ${lead.status || "Status not recorded"}`) },
                   { label: "Conversions", items: (report.details.conversions || []).map((lead) => lead.name || `Lead #${lead.id}`) },
+                  { label: "Enrollments", items: (report.details.enrollments || []).map((enrollment) => `Enrollment #${enrollment.id} — student #${enrollment.student_id}`) },
                   { label: "Follow-ups", items: (report.details.followups || []).map((followup) => `${followup.type || "Follow-up"} — ${followup.status || "Status not recorded"}`) },
                 ];
                 const hasDetails = recordGroups.some((group) => group.items.length > 0);
+                const sourceCounts = (report.details.leads || []).reduce<Record<string, number>>((counts, lead) => {
+                  const source = lead.source?.trim() || "Unattributed";
+                  counts[source] = (counts[source] || 0) + 1;
+                  return counts;
+                }, {});
                 return (
                   <article key={report.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
@@ -1187,6 +1264,9 @@ export default function TaskSheetPage() {
                       <p className="text-[11px] text-slate-400">Submitted {new Date(report.updated_at).toLocaleString()}</p>
                     </div>
                     <p className="mt-3 text-sm text-slate-600 dark:text-zinc-300">{report.summary}</p>
+                    {report.details.conversion_basis && (
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">{report.details.conversion_basis}</p>
+                    )}
                     <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                       {DAILY_REPORT_METRICS.map(([key, label]) => (
                         <div key={key} className="rounded-xl bg-slate-50 p-3 dark:bg-zinc-800">
@@ -1195,6 +1275,16 @@ export default function TaskSheetPage() {
                         </div>
                       ))}
                     </div>
+                    {Object.keys(sourceCounts).length > 0 && (
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">New lead sources:</span>
+                        {Object.entries(sourceCounts).map(([source, count]) => (
+                          <span key={source} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            {source} · {count}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {hasDetails && (
                       <details className="mt-4 border-t border-slate-100 pt-3 dark:border-zinc-800">
                         <summary className="cursor-pointer text-xs font-bold text-indigo-600 dark:text-indigo-400">View CRM records</summary>
@@ -1223,6 +1313,98 @@ export default function TaskSheetPage() {
       {/* ───────────────────────────────────────────────────────────────────────── */}
       {activeTab === "entry" && (
         <div className="max-w-4xl mx-auto space-y-6">
+          {!isAdmin && (
+            <section className="rounded-3xl border border-indigo-200 bg-white p-5 shadow-sm dark:border-indigo-900/60 dark:bg-zinc-900">
+              <div className="flex items-start gap-3">
+                <div className="rounded-xl bg-indigo-100 p-2 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                  <Download size={18} />
+                </div>
+                <div>
+                  <h2 className="font-black text-slate-900 dark:text-white">Generate your sales report</h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                    Ask for a daily, weekly, monthly, or date-range report. It includes your CRM calls, leads, conversions, meetings, deals and won revenue.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <input
+                  aria-label="Sales report request"
+                  value={selfReportPrompt}
+                  onChange={(event) => setSelfReportPrompt(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      handleGenerateSelfSalesReport();
+                    }
+                  }}
+                  maxLength={500}
+                  placeholder="For example: monthly report for 2025-06, or 2025-06-01 to 2025-06-14"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                />
+                <button
+                  type="button"
+                  onClick={handleGenerateSelfSalesReport}
+                  disabled={selfReportLoading || !selfReportPrompt.trim()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {selfReportLoading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                  Generate
+                </button>
+              </div>
+              {selfReport && (
+                <div className="mt-4 rounded-2xl bg-slate-50 p-4 dark:bg-zinc-800">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <h3 className="font-black text-slate-900 dark:text-white">{selfReport.title}</h3>
+                      <p className="mt-1 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                        {selfReport.period_start === selfReport.period_end
+                          ? selfReport.period_start
+                          : `${selfReport.period_start} – ${selfReport.period_end}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSelfSalesReport}
+                      disabled={selfReportDownloading}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-indigo-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-indigo-300"
+                    >
+                      {selfReportDownloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      Download CSV
+                    </button>
+                  </div>
+                  <p className="mt-3 text-sm text-slate-600 dark:text-zinc-300">{selfReport.summary}</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {Object.entries(selfReport.metrics).map(([key, value]) => (
+                      <div key={key} className="rounded-xl bg-white p-3 dark:bg-zinc-900">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{key.replaceAll("_", " ")}</p>
+                        <p className="mt-1 text-lg font-black text-slate-900 dark:text-white">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-[11px] text-slate-500 dark:text-zinc-400">{selfReport.conversion_basis}</p>
+                  {selfReport.lead_sources.length > 0 && (
+                    <div className="mt-4">
+                      <h4 className="mb-2 text-[10px] font-black uppercase tracking-wide text-slate-500 dark:text-zinc-400">Lead sources · same date range</h4>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {selfReport.lead_sources.map((source) => (
+                          <div key={source.source} className="rounded-xl bg-white p-3 dark:bg-zinc-900">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate font-bold text-slate-800 dark:text-zinc-200">{source.source}</span>
+                              <span className="font-black text-indigo-600">{source.leads} leads</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                              <span>{source.converted} currently converted</span>
+                              <span>{source.conversion_rate}% cohort rate</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
           {/* Hero Generator Card */}
           <div className="relative overflow-hidden rounded-3xl border border-indigo-200/90 dark:border-indigo-900/50 bg-gradient-to-br from-indigo-50/70 via-white to-violet-50/50 dark:from-zinc-900 dark:via-zinc-900 dark:to-indigo-950/30 p-6 sm:p-8 shadow-md">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-indigo-100 dark:border-zinc-800">

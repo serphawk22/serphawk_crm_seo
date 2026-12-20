@@ -45,6 +45,14 @@ const classicTabs = [
 const todayStr = new Date().toISOString().slice(0, 10);
 const monthStartStr = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
 
+interface AiLeadSourceRow {
+  source: string;
+  leads: number;
+  converted: number;
+  conversion_rate: number;
+  salespeople: { id: number; name: string; leads: number; converted: number }[];
+}
+
 function ClassicStat({ label, value, icon, tone }: { label: string; value: string | number; icon: React.ReactNode; tone: string }) {
   return (
     <div className="rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111111]/90 p-2 px-3 shadow-2xs flex items-center justify-between gap-2 hover:border-indigo-500/50 transition-colors">
@@ -139,6 +147,8 @@ function BusinessReportsPage() {
   // ── AI Reports State ──
   const [aiPrompt, setAiPrompt] = useState<string>("Compare all sales staff performance including leads, conversions, revenue and deal closure rates");
   const [aiTimeRange, setAiTimeRange] = useState<string>("12m");
+  const [aiCustomStart, setAiCustomStart] = useState<string>("");
+  const [aiCustomEnd, setAiCustomEnd] = useState<string>("");
   const [aiSelectedRep, setAiSelectedRep] = useState<string>("all");
   const [aiReport, setAiReport] = useState<any>(null);
   const [aiLoading, setAiLoading] = useState<boolean>(false);
@@ -147,7 +157,7 @@ function BusinessReportsPage() {
   const [aiRepsList, setAiRepsList] = useState<any[]>([]);
   const [aiCopied, setAiCopied] = useState<boolean>(false);
   const [aiReportView, setAiReportView] = useState<"dossier" | "raw">("dossier");
-  const [aiActiveVisualTab, setAiActiveVisualTab] = useState<"revenue" | "closure" | "outcomes" | "dealsize">("revenue");
+  const [aiActiveVisualTab, setAiActiveVisualTab] = useState<"revenue" | "closure" | "outcomes" | "dealsize" | "sources">("revenue");
 
   // ── Executive State ──
   const [rangePreset, setRangePreset] = useState<string>("12m");
@@ -297,15 +307,27 @@ function BusinessReportsPage() {
     }
   };
 
-  const generateAiReport = async (overridePrompt?: string, overrideRep?: string, overrideTime?: string) => {
+  const generateAiReport = async (
+    overridePrompt?: string,
+    overrideRep?: string,
+    overrideTime?: string,
+    overrideStart?: string,
+    overrideEnd?: string,
+  ) => {
     const promptToRun = (overridePrompt !== undefined ? overridePrompt : aiPrompt).trim();
     if (!promptToRun) return;
+    const timeVal = overrideTime !== undefined ? overrideTime : aiTimeRange;
+    const startDate = overrideStart !== undefined ? overrideStart : aiCustomStart;
+    const endDate = overrideEnd !== undefined ? overrideEnd : aiCustomEnd;
+    if (timeVal === "custom" && (!startDate || !endDate || endDate < startDate)) {
+      setAiError("Choose a valid start and end date for the report.");
+      return;
+    }
     setAiLoading(true);
     setAiError("");
     try {
       const repVal = overrideRep !== undefined ? overrideRep : aiSelectedRep;
       const repId = repVal !== "all" && repVal ? Number(repVal) : null;
-      const timeVal = overrideTime !== undefined ? overrideTime : aiTimeRange;
 
       const res = await fetch(`${API_BASE_URL}/reports/ai/generate`, {
         method: "POST",
@@ -318,6 +340,7 @@ function BusinessReportsPage() {
           time_range: timeVal,
           rep_id: repId,
           currency: currency,
+          ...(timeVal === "custom" ? { start_date: startDate, end_date: endDate } : {}),
         }),
       });
       const json = await res.json();
@@ -2468,7 +2491,9 @@ function BusinessReportsPage() {
                     value={aiTimeRange}
                     onChange={(e) => {
                       setAiTimeRange(e.target.value);
-                      generateAiReport(undefined, undefined, e.target.value);
+                      if (e.target.value !== "custom") {
+                        generateAiReport(undefined, undefined, e.target.value);
+                      }
                     }}
                     className="bg-transparent text-xs font-bold text-slate-700 outline-none dark:text-zinc-200"
                   >
@@ -2478,10 +2503,33 @@ function BusinessReportsPage() {
                     <option value="this_month"><LocalizedText text={"This Month"} /></option>
                     <option value="30d">Last 30 Days</option>
                     <option value="7d"><LocalizedText text={"Last 7 Days"} /></option>
+                    <option value="custom">Custom dates</option>
                   </select>
                 </div>
               </div>
             </div>
+
+            {aiTimeRange === "custom" && (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <label className="text-xs font-bold text-slate-500" htmlFor="ai-report-start-date">From</label>
+                <input
+                  id="ai-report-start-date"
+                  type="date"
+                  value={aiCustomStart}
+                  onChange={(event) => setAiCustomStart(event.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                />
+                <label className="text-xs font-bold text-slate-500" htmlFor="ai-report-end-date">To</label>
+                <input
+                  id="ai-report-end-date"
+                  type="date"
+                  value={aiCustomEnd}
+                  min={aiCustomStart || undefined}
+                  onChange={(event) => setAiCustomEnd(event.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                />
+              </div>
+            )}
 
             {/* Natural-Language Input Bar */}
             <form
@@ -2619,6 +2667,13 @@ function BusinessReportsPage() {
                       </span>
                       <span className="text-xs text-indigo-300/60">•</span>
                       <span className="text-xs font-medium text-indigo-200/80">Engine: {aiReport.ai_engine || "CRM Intelligence"}</span>
+                      {aiReport.report_period && (
+                        <span className="text-xs font-medium text-indigo-200/80">
+                          • {aiReport.report_period.start_date || aiReport.report_period.end_date
+                            ? `${aiReport.report_period.start_date || "Beginning"} – ${aiReport.report_period.end_date || "Today"}`
+                            : "All time"}
+                        </span>
+                      )}
                     </div>
                     <h2 className="mt-1.5 text-2xl font-black tracking-tight text-white">
                       {aiReport.title}
@@ -2697,7 +2752,7 @@ function BusinessReportsPage() {
               )}
 
               {/* Executive Visual Comparison Center (Business Owner POV - Guaranteed Working Graphs) */}
-              {aiReport.chart_data?.items && aiReport.chart_data.items.length > 0 && (
+              {(aiReport.chart_data?.items?.length > 0 || aiReport.chart_data?.lead_sources?.length > 0) && (
                 <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-zinc-800">
                     <div>
@@ -2720,6 +2775,7 @@ function BusinessReportsPage() {
                         { id: "closure", label: "Win Rate vs Conv %", icon: <Target size={13} /> },
                         { id: "outcomes", label: "Deal Outcomes", icon: <SlidersHorizontal size={13} /> },
                         { id: "dealsize", label: "Contract ACV", icon: <TrendingUp size={13} /> },
+                        { id: "sources", label: "Lead Sources", icon: <Users size={13} /> },
                       ].map((tab) => (
                         <button
                           key={tab.id}
@@ -2738,10 +2794,10 @@ function BusinessReportsPage() {
                   </div>
 
                   {/* 1. REVENUE SHARE VISUAL GRAPH */}
-                  {aiActiveVisualTab === "revenue" && (
+                  {aiActiveVisualTab === "revenue" && aiReport.chart_data?.items?.length > 0 && (
                     <div className="space-y-4">
                       <div className="text-xs text-slate-500 dark:text-zinc-400 flex items-center justify-between">
-                        <span>Booked revenue realized per representative and proportion of total commercial bookings:</span>
+                        <span>Booked revenue realized per representative; open pipeline reflects deals created during the selected period:</span>
                         <span className="text-[11px] font-bold text-slate-400">Proportional comparison</span>
                       </div>
                       <div className="space-y-3">
@@ -2772,7 +2828,7 @@ function BusinessReportsPage() {
                                     </span>
                                     {it.pipeline_value > 0 && (
                                       <span className="text-[11px] font-semibold text-slate-400">
-                                        Pipeline: {it.pipeline_value_formatted}
+                                        Period-created pipeline: {it.pipeline_value_formatted}
                                       </span>
                                     )}
                                   </div>
@@ -2792,10 +2848,10 @@ function BusinessReportsPage() {
                   )}
 
                   {/* 2. DEAL WIN RATE & LEAD CONVERSION */}
-                  {aiActiveVisualTab === "closure" && (
+                  {aiActiveVisualTab === "closure" && aiReport.chart_data?.items?.length > 0 && (
                     <div className="space-y-4">
                       <div className="text-xs text-slate-500 dark:text-zinc-400">
-                        Side-by-side comparison of Deal Closure Rate (Win %) against Lead Progression Conversion Rate (%):
+                        Deal win rate and current conversion status for leads created during the selected period:
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {aiReport.chart_data.items.map((it: any, idx: number) => {
@@ -2821,7 +2877,7 @@ function BusinessReportsPage() {
                               </div>
                               <div>
                                 <div className="flex justify-between text-xs font-bold mb-1">
-                                  <span className="text-blue-600 dark:text-blue-400">Lead Conversion Rate</span>
+                                  <span className="text-blue-600 dark:text-blue-400">Current Lead Cohort Rate</span>
                                   <span className="font-black text-slate-800 dark:text-white">{convVal}%</span>
                                 </div>
                                 <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-zinc-700 overflow-hidden">
@@ -2839,7 +2895,7 @@ function BusinessReportsPage() {
                   )}
 
                   {/* 3. DEAL OUTCOMES STACKED BAR */}
-                  {aiActiveVisualTab === "outcomes" && (
+                  {aiActiveVisualTab === "outcomes" && aiReport.chart_data?.items?.length > 0 && (
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="text-slate-500 dark:text-zinc-400">Distribution of Won, In-Negotiation (Open), and Lost opportunities:</span>
@@ -2899,7 +2955,7 @@ function BusinessReportsPage() {
                   )}
 
                   {/* 4. CONTRACT ACV & TOUCHPOINTS */}
-                  {aiActiveVisualTab === "dealsize" && (
+                  {aiActiveVisualTab === "dealsize" && aiReport.chart_data?.items?.length > 0 && (
                     <div className="space-y-4">
                       <div className="text-xs text-slate-500 dark:text-zinc-400">
                         Average contract ticket size (ACV) and client engagement touches logged:
@@ -2923,6 +2979,61 @@ function BusinessReportsPage() {
                           </div>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {aiActiveVisualTab === "sources" && (
+                    <div className="space-y-4">
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        Leads created in the selected period, grouped by source. Conversion is the current CRM status of that same lead cohort.
+                      </div>
+                      {aiReport.chart_data?.lead_sources?.length ? (
+                        <>
+                          <div className="h-80 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <BarChart data={aiReport.chart_data.lead_sources} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                <XAxis dataKey="source" tick={{ fontSize: 11 }} />
+                                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                                <Tooltip />
+                                <Legend />
+                                <Bar dataKey="leads" name="New leads" fill="#6366f1" radius={[6, 6, 0, 0]} />
+                                <Bar dataKey="converted" name="Currently converted" fill="#10b981" radius={[6, 6, 0, 0]} />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-zinc-800">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                <tr>
+                                  <th className="px-4 py-3">Lead source</th>
+                                  <th className="px-4 py-3">Salesperson</th>
+                                  <th className="px-4 py-3 text-right">New leads</th>
+                                  <th className="px-4 py-3 text-right">Converted</th>
+                                  <th className="px-4 py-3 text-right">Cohort rate</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                                {aiReport.chart_data.lead_sources.map((source: AiLeadSourceRow) => (
+                                  <tr key={source.source}>
+                                    <td className="px-4 py-3 font-bold text-slate-800 dark:text-zinc-200">{source.source}</td>
+                                    <td className="px-4 py-3 text-slate-600 dark:text-zinc-400">
+                                      {source.salespeople?.map((rep: AiLeadSourceRow["salespeople"][number]) => `${rep.name} (${rep.leads})`).join(", ") || "—"}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-bold">{source.leads}</td>
+                                    <td className="px-4 py-3 text-right font-bold text-emerald-600">{source.converted}</td>
+                                    <td className="px-4 py-3 text-right">{source.conversion_rate}%</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-zinc-700">
+                          No leads with source data in this salesperson and date selection.
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

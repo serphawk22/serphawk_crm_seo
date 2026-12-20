@@ -36,8 +36,17 @@ class SalesDailyReports(TenantIsolationBase):
                         tenant_id=2,
                         owner_id=self.salesperson.id,
                         company_name="Report lead",
+                        source="Referral",
                         is_converted=True,
                         created_at=work_day,
+                        updated_at=work_day,
+                    ),
+                    Lead(
+                        tenant_id=2,
+                        owner_id=self.salesperson.id,
+                        company_name="Older conversion",
+                        is_converted=True,
+                        created_at=datetime(2025, 6, 13, 10, 0),
                         updated_at=work_day,
                     ),
                     Meeting(
@@ -65,6 +74,10 @@ class SalesDailyReports(TenantIsolationBase):
         self.assertEqual(report["metrics"]["meetings_count"], 1)
         self.assertEqual(report["metrics"]["new_leads_count"], 1)
         self.assertEqual(report["metrics"]["converted_leads_count"], 1)
+        self.assertEqual(report["metrics"]["enrollments_count"], 0)
+        self.assertEqual(report["details"]["conversion_basis"],
+                         "Current conversion status among leads created on work_date; conversion timestamps are not tracked for CRM leads.")
+        self.assertEqual(report["details"]["leads"][0]["source"], "Referral")
         self.assertEqual(payload["admin_notifications_sent"], 1)
 
         repeated = self.client.post(
@@ -90,6 +103,17 @@ class SalesDailyReports(TenantIsolationBase):
         self.assertEqual(len(saved), 1)
         self.assertIsNotNone(notification)
         self.assertIn("daily-reports", notification.link)
+        self.assertIn("1 converted leads in that cohort", notification.message)
+
+        activity = self.client.get(
+            "/task-sheet/today-activity",
+            headers={"X-User-ID": str(self.salesperson_id)},
+            params={"work_date": self.work_date},
+        )
+        self.assertEqual(activity.status_code, 200, activity.text)
+        self.assertEqual(activity.json()["metrics"]["converted_leads_count"], 1)
+        self.assertIn("scheduled in CRM", activity.json()["summary"])
+        self.assertNotIn("Conducted 1 meeting", activity.json()["summary"])
 
         admin_response = self.client.get(
             "/task-sheet/reports",
