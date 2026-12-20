@@ -662,6 +662,11 @@ def _cleanup_previews(max_age_seconds: int = 3600) -> None:
 @router.get("/options")
 def get_options(recheck: bool = False, session: Session = Depends(get_session)):
     user = _current_user(session)
+    try:
+        from modules import call_intelligence as _ci
+        _ci.prewarm_async(user.tenant_id)  # warm KB/products/website so the first dial isn't slow
+    except Exception:
+        pass
     # ?recheck=1 forces a fresh probe of the webhook base so the UI's "Re-check now" / auto-retry
     # loop can clear a cached failure without waiting for the cache to expire.
     return {**tts_options(), "twilio": {**va.twilio_ready(), "webhook_problem": va.voice_base_problem(force=recheck)},
@@ -769,11 +774,22 @@ def generate_pitch_text(body: GeneratePitchTextRequest, session: Session = Depen
     profile = tenant_voice.profile_for_call(user.tenant_id)
     # Release DB transaction before calling OpenAI so no connection is held idle.
     session.commit()
+    if info.get("student_counselling") and not (body.context or "").strip():
+        from modules import student_counsellor
+        text = student_counsellor.opening_line(info, profile)
+        return {"ok": True, "pitch_text": text, "entity_name": info["name"], "phone": info["phone"]}
     try:
-        text = va.generate_pitch_text(info["context"], body.context, language_label(body.language),
-                                      profile, prospect=info)
+        with ThreadPoolExecutor(max_workers=1) as _pool:
+            fut = _pool.submit(
+                va.generate_pitch_text, info["context"], body.context, language_label(body.language),
+                profile, prospect=info,
+            )
+            text = (fut.result(timeout=3.5) or "").strip()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Pitch generation failed: {e}")
+        print(f"[voice-agent] pitch generation fast-fallback ({type(e).__name__}: {e})")
+        text = ""
+    if not text:
+        text = tenant_voice.fallback_pitch(info, profile, language_label(body.language))
     return {"ok": True, "pitch_text": text, "entity_name": info["name"], "phone": info["phone"]}
 
 
@@ -949,7 +965,8 @@ def _resolve_number(session: Session, etype: Optional[str], eid: Optional[int], 
 
 def _dial(session: Session, user: User, pitch: VoicePitch, etype: Optional[str], eid: Optional[int],
           info: dict, to_number: str, agent_phone: Optional[str],
-          profile: Optional[dict] = None, *, ready: Optional[dict] = None) -> AICall:
+          profile: Optional[dict] = None, *, ready: Optional[dict] = None,
+          reminder_info: Optional[dict] = None) -> AICall:
     from modules import call_intelligence
 
     ready = ready or _require_twilio()
@@ -990,13 +1007,14 @@ def _dial(session: Session, user: User, pitch: VoicePitch, etype: Optional[str],
         "is_inbound_enquiry": bool(info.get("is_inbound_enquiry")),
         "has_prior_history": bool(info.get("has_prior_history")),
         "student_counselling": bool(info.get("student_counselling")),
+        **({"reminder_info": reminder_info} if reminder_info else {}),
     }
 
     # The pre-flight check (_require_twilio) just verified that this base really serves the
     # app's voice-agent routes. Store it on the call so every webhook and audio URL of THIS
     # call keeps pointing at that same working server.
     context["public_base"] = va.public_base()
-    if pitch.language and pitch.language != "en":
+    if pitch.language and pitch.language != "en" and not realtime_voice.REALTIME_ENABLED:
         context["phrases"] = va.translate_phrases(PHRASES, language_label(pitch.language))
     call = AICall(
         pitch_id=pitch.id, entity_type=etype, entity_id=eid, entity_name=info["name"] or pitch.entity_name,
@@ -1024,9 +1042,9 @@ def _dial(session: Session, user: User, pitch: VoicePitch, etype: Optional[str],
     )
     vcs.store.register(live_ctx)
 
-    # Pre-generate this call's fixed filler lines in the background now, so if a live reply ever
-    # times out we can play an apology in the SAME voice without a live TTS call.
-    _prewarm_call_clips_ctx(live_ctx)
+    # Only prewarm legacy TTS filler MP3s when running the legacy turn-based <Gather> pipeline.
+    if not realtime_voice.REALTIME_ENABLED:
+        _prewarm_call_clips_ctx(live_ctx)
 
     try:
         resp = va.twilio_create_call(to_number, _hook_url(call, "answer"), _hook_url(call, "status"),
@@ -1057,7 +1075,7 @@ def start_call(body: StartCallRequest, session: Session = Depends(get_session)):
     user = _current_user(session)
     ready = _require_twilio()
     pitch = session.get(VoicePitch, body.pitch_id)
-    if not pitch or not pitch.audio_url:
+    if not pitch or (not pitch.audio_url and not realtime_voice.REALTIME_ENABLED):
         raise HTTPException(status_code=404, detail="Pitch not found or has no generated speech")
     etype = body.entity_type or pitch.entity_type
     eid = body.entity_id if body.entity_type else pitch.entity_id
@@ -1085,8 +1103,9 @@ def start_quick_call(
     pitch_title: Optional[str] = None,
     allow_pitch_fallback: bool = False,
     prepared_pitch: Optional[VoicePitch] = None,
+    reminder_info: Optional[dict] = None,
 ) -> tuple[VoicePitch, AICall]:
-    """Shared calling flow used by both manual phone-icon calls and automatic new-lead calls."""
+    """Shared calling flow used by manual phone-icon calls, automatic new-lead calls, and 15-min reminders."""
     ready = _require_twilio()
     if entity_type not in ("client", "lead", "contact"):
         raise HTTPException(status_code=400, detail="entity_type must be client, lead or contact")
@@ -1102,35 +1121,44 @@ def start_quick_call(
         user_tenant_id = user.tenant_id
         text = (pitch_text or "").strip()
         if not text:
-            # Release DB read transaction before calling OpenAI pitch generation.
-            session.commit()
-            try:
-                text = (va.generate_pitch_text(info["context"], context, language_label(lang), profile,
-                                               prospect=info) or "").strip()
-            except Exception as e:
-                if not allow_pitch_fallback:
-                    raise HTTPException(status_code=500, detail=f"Pitch generation failed: {e}")
-                text = ""
-            if not text and allow_pitch_fallback:
-                text = tenant_voice.fallback_pitch(info, profile, language_label(lang))
+            if info.get("student_counselling") and not (context or "").strip():
+                from modules import student_counsellor
+                text = student_counsellor.opening_line(info, profile)
+            else:
+                # Release DB read transaction before calling OpenAI pitch generation.
+                session.commit()
+                try:
+                    with ThreadPoolExecutor(max_workers=1) as _pool:
+                        fut = _pool.submit(
+                            va.generate_pitch_text, info["context"], context, language_label(lang),
+                            profile, prospect=info,
+                        )
+                        text = (fut.result(timeout=2.5) or "").strip()
+                except Exception as e:
+                    if not allow_pitch_fallback and not realtime_voice.REALTIME_ENABLED:
+                        raise HTTPException(status_code=500, detail=f"Pitch generation failed: {e}")
+                    text = ""
+                if not text and (allow_pitch_fallback or realtime_voice.REALTIME_ENABLED):
+                    text = tenant_voice.fallback_pitch(info, profile, language_label(lang))
         pitch = VoicePitch(
             title=pitch_title or f"Pitch for {info['name'] or 'prospect'}",
             entity_type=entity_type, entity_id=entity_id,
             entity_name=info["name"], pitch_text=text, language=lang, voice=profile.voice, accent=acc,
             style=style or "friendly", speed=1.0, created_by=user_id, tenant_id=user_tenant_id,
         )
-        # Release DB read transaction before OpenAI TTS synthesis.
-        session.commit()
-        try:
-            pitch.audio_url = _pitch_audio(pitch, session)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Speech generation failed: {e}")
+        # Vapi / OpenAI Realtime streams live natural speech directly — skip synchronous legacy MP3 TTS!
+        if not realtime_voice.REALTIME_ENABLED:
+            session.commit()
+            try:
+                pitch.audio_url = _pitch_audio(pitch, session)
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"Speech generation failed: {e}")
         session.add(pitch)
         session.commit()
         session.refresh(pitch)
 
     call = _dial(session, user, pitch, entity_type, entity_id, info, number, agent_phone,
-                 profile.to_dict(), ready=ready)
+                 profile.to_dict(), ready=ready, reminder_info=reminder_info)
     return pitch, call
 
 
@@ -1143,7 +1171,7 @@ def quick_call(body: QuickCallRequest, session: Session = Depends(get_session)):
         entity_type=body.entity_type, entity_id=body.entity_id, to_number=body.to_number,
         voice=body.voice, language=body.language, accent=body.accent,
         style=body.style, context=body.context, pitch_text=body.pitch_text,
-        agent_phone=body.agent_phone,
+        agent_phone=body.agent_phone, allow_pitch_fallback=True,
     )
     return {"ok": True, "pitch": _pitch_dict(pitch), "call": _call_dict(call, full=True, session=session)}
 
@@ -1761,8 +1789,27 @@ def _twilio_answer_sync(call_id: int, request: Request, form: dict, start: float
         "{company}", tenant_voice.TenantVoiceProfile.from_dict(ctx.voice_profile).company_name
     )
     lang = twilio_language(ctx.language, ctx.accent)
+    is_machine = (form.get("AnsweredBy") or "").startswith("machine")
 
-    # Normal path: play the pitch audio that was pre-generated BEFORE the call was dialed.
+    # Fast path for live human answers when Vapi / OpenAI Realtime is enabled:
+    # NEVER wait up to 3s for a local `.mp3` file on disk (which isn't even used by Vapi/Realtime and
+    # may live on a different Cloud Run container instance, previously pushing `/answer` past the 10s
+    # timeout into the legacy non-natural `<Gather>` fallback!).
+    if not is_machine and realtime_voice.REALTIME_ENABLED:
+        from modules import vapi_voice
+        if vapi_voice.is_enabled():
+            try:
+                direct_twiml = vapi_voice.create_direct_twilio_twiml(ctx)
+                if direct_twiml:
+                    step("returning direct zero-hop Vapi <Connect><Stream> TwiML")
+                    return _xml(direct_twiml)
+            except Exception as vapi_err:
+                step(f"direct Vapi TwiML failed ({vapi_err}); falling back to server stream")
+        # Live speech-to-speech fallback via server WebSocket bridge.
+        step("returning realtime <Connect><Stream> TwiML")
+        return _xml(realtime_voice.stream_twiml(ctx))
+
+    # Legacy <Gather> or Voicemail path: play the pitch audio clip.
     audio = None
     if ctx.pitch_audio_url:
         deadline = time.monotonic() + 3.0
@@ -1777,25 +1824,11 @@ def _twilio_answer_sync(call_id: int, request: Request, form: dict, start: float
             audio = _cached_filler_url_ctx(ctx)
             step(f"pitch audio file NOT on disk after 3s -> cached voice filler={audio}")
 
-    if (form.get("AnsweredBy") or "").startswith("machine"):
+    if is_machine:
         ctx.append_turn("system", "Voicemail detected; left the pitch as a message.")
         vcs.persistence.enqueue(call_id)
         step("returning voice-clip hangup TwiML")
         return _xml(va.twiml_say_hangup(audio or _cached_filler_url_ctx(ctx), None, lang))
-
-    if realtime_voice.REALTIME_ENABLED:
-        from modules import vapi_voice
-        if vapi_voice.is_enabled():
-            try:
-                direct_twiml = vapi_voice.create_direct_twilio_twiml(ctx)
-                if direct_twiml:
-                    step("returning direct zero-hop Vapi <Connect><Stream> TwiML")
-                    return _xml(direct_twiml)
-            except Exception as vapi_err:
-                step(f"direct Vapi TwiML failed ({vapi_err}); falling back to server stream")
-        # Live speech-to-speech fallback via server WebSocket bridge.
-        step("returning realtime <Connect><Stream> TwiML")
-        return _xml(realtime_voice.stream_twiml(ctx))
 
     ctx.append_turn("ai", pitch_text, kind="pitch")
     ctx.mark_ai_speaking(pitch_text, va.estimate_speech_seconds(pitch_text))
@@ -3026,3 +3059,111 @@ def _finalize_call(call_id: int, tenant_id: Optional[int]) -> None:
     finally:
         # All turns, summary, conversation log, and follow-up are now durably saved in Postgres.
         vcs.store.remove(call_id)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Calling Reminders (15-min B2B meeting & B2C demo reminders + manual reminders)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class CallReminderCreateRequest(BaseModel):
+    entity_type: str = "lead"
+    entity_id: int
+    title: Optional[str] = None
+    remind_at: Optional[str] = None
+    event_at: Optional[str] = None
+    offset_minutes: int = 15
+    auto_call: bool = True
+    to_number: Optional[str] = None
+    meeting_url: Optional[str] = None
+    location: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@router.get("/reminders")
+def list_call_reminders(
+    lead_id: Optional[int] = None,
+    status: Optional[str] = None,
+    session: Session = Depends(get_session),
+):
+    from database import CallReminder
+    from modules import call_reminders
+
+    user = _current_user(session)
+    if not user.tenant_id:
+        return {"reminders": []}
+    q = select(CallReminder).where(CallReminder.tenant_id == user.tenant_id)
+    if lead_id is not None:
+        q = q.where(CallReminder.lead_id == lead_id)
+    if status:
+        statuses = [s.strip() for s in status.split(",") if s.strip()]
+        if statuses:
+            q = q.where(CallReminder.status.in_(statuses))
+    rows = session.exec(q.order_by(CallReminder.remind_at.asc()).limit(100)).all()
+    return {"reminders": [call_reminders.reminder_dict(r) for r in rows]}
+
+
+@router.post("/reminders")
+def create_call_reminder(body: CallReminderCreateRequest, session: Session = Depends(get_session)):
+    from modules import call_reminders
+
+    user = _current_user(session)
+    if not user.tenant_id:
+        raise HTTPException(status_code=403, detail="Select a company workspace")
+    if body.entity_type not in ("lead", "client", "contact"):
+        raise HTTPException(status_code=400, detail="entity_type must be lead, client, or contact")
+    info = _entity_info(session, body.entity_type, body.entity_id, user.tenant_id)
+    if not info.get("name") and info.get("context") == "No CRM record linked.":
+        raise HTTPException(status_code=404, detail="Target record not found")
+    ev_dt = call_reminders.as_utc(body.event_at) if body.event_at else None
+    rem_dt = call_reminders.as_utc(body.remind_at) if body.remind_at else None
+    if not rem_dt and not ev_dt:
+        raise HTTPException(status_code=422, detail="Provide remind_at or event_at")
+    row = call_reminders.upsert_reminder(
+        session,
+        tenant_id=user.tenant_id,
+        source_type="manual",
+        entity_type=body.entity_type,
+        entity_id=body.entity_id,
+        lead_id=body.entity_id if body.entity_type == "lead" else None,
+        title=(body.title or f"Calling reminder: {info['name'] or 'Prospect'}").strip(),
+        event_at=ev_dt,
+        remind_at=rem_dt,
+        offset_minutes=body.offset_minutes,
+        auto_call=body.auto_call,
+        to_number=(body.to_number or "").strip() or None,
+        meeting_url=(body.meeting_url or "").strip() or None,
+        location=(body.location or "").strip() or None,
+        notes=(body.notes or "").strip() or None,
+        created_by=user.id,
+        commit=True,
+    )
+    if not row:
+        raise HTTPException(status_code=400, detail="Could not create calling reminder")
+    return {"ok": True, "reminder": call_reminders.reminder_dict(row)}
+
+
+@router.delete("/reminders/{reminder_id}")
+def delete_call_reminder(reminder_id: int, session: Session = Depends(get_session)):
+    from database import CallReminder
+    from modules import call_reminders
+
+    user = _current_user(session)
+    row = session.get(CallReminder, reminder_id)
+    if not row or (user.tenant_id and row.tenant_id != user.tenant_id):
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    row.status = "cancelled"
+    row.updated_at = va.utcnow()
+    session.add(row)
+    session.commit()
+    return {"ok": True, "reminder": call_reminders.reminder_dict(row)}
+
+
+@router.get("/reminders/check")
+@router.post("/reminders/sweep")
+def check_call_reminders(session: Session = Depends(get_session)):
+    from modules import call_reminders
+
+    user = _current_user(session)
+    tid = user.tenant_id if (user and user.tenant_id and user.tenant_id > 0) else None
+    return call_reminders.sweep_due_reminders(engine=session.get_bind(), tenant_id=tid)
+

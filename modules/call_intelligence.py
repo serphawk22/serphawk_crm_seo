@@ -219,6 +219,45 @@ def _scoped(stmt, model_cls, tenant_id: Optional[int]):
     return stmt
 
 
+_PREWARM_INFLIGHT: set = set()
+
+
+def prewarm_async(tenant_id: Optional[int]) -> None:
+    """Fill the tenant business cache (KB, products, website snapshot) in the background.
+
+    Called when a rep opens a lead / the call panel, so the first dial doesn't pay the cold-cache cost
+    (several DB reads + a website fetch) synchronously inside the call-start request.
+    """
+    import threading
+    tid_key = int(tenant_id or 0)
+    cached = _TENANT_BIZ_CACHE.get(tid_key)
+    if cached and (time.monotonic() - cached[0]) < _TENANT_BIZ_TTL:
+        return
+    if tid_key in _PREWARM_INFLIGHT:
+        return
+    _PREWARM_INFLIGHT.add(tid_key)
+
+    def _work() -> None:
+        token = None
+        try:
+            from modules.tenant_scope import current_tenant_id
+            if tenant_id:
+                token = current_tenant_id.set(int(tenant_id))
+            with Session(db.engine) as s:
+                gather_tenant_business(s, tenant_id)
+        except Exception:
+            pass
+        finally:
+            _PREWARM_INFLIGHT.discard(tid_key)
+            if token is not None:
+                try:
+                    current_tenant_id.reset(token)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_work, name="call-biz-prewarm", daemon=True).start()
+
+
 def gather_tenant_business(session: Session, tenant_id: Optional[int]) -> Dict[str, Any]:
     """Return `{overview_text, services_summary, knowledge_items, website_domain}` for `tenant_id`."""
     tid_key = int(tenant_id or 0)

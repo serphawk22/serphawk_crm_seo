@@ -81,14 +81,56 @@ def guard_records(session, flush_context, instances):
                 "message": f"Demo limit reached: {RECORD_LIMIT} {resource} records per workspace."})
 
 
+_TRIAL_CACHE: dict = {}
+_TRIAL_TTL_PG = 30.0
+
+
+def invalidate_trial_cache(tenant_id: int | None = None) -> None:
+    if tenant_id is None:
+        _TRIAL_CACHE.clear()
+    else:
+        _TRIAL_CACHE.pop(int(tenant_id), None)
+
+
+def cached_restricted_tenant(tenant_id: int | None, role: str | None) -> tuple[bool, int | None]:
+    """Fast-path check without opening a DB Session when cached on PostgreSQL.
+    Returns (cache_hit, restricted_tenant_id_or_None).
+    """
+    if not tenant_id or tenant_id < 1:
+        return True, None
+    if getattr(getattr(database.engine, "dialect", None), "name", "") != "postgresql":
+        return False, None
+    import time as _t
+    hit = _TRIAL_CACHE.get(int(tenant_id))
+    if not hit or (_t.monotonic() - hit[0]) >= _TRIAL_TTL_PG:
+        return False, None
+    is_trial = hit[1]
+    is_demo = (role or "").lower() == "demo"
+    return True, (int(tenant_id) if (is_trial or is_demo) else None)
+
+
 def restricted_tenant(session, user=None):
     tid = user.tenant_id if user else current_tenant_id.get()
     if not tid or tid < 1:
         return None
-    tenant = session.exec(select(Tenant).where(Tenant.id == tid)).first()
+    is_pg = getattr(getattr(database.engine, "dialect", None), "name", "") == "postgresql"
+    is_trial = None
+    if is_pg:
+        import time as _t
+        hit = _TRIAL_CACHE.get(int(tid))
+        if hit and (_t.monotonic() - hit[0]) < _TRIAL_TTL_PG:
+            is_trial = hit[1]
+    if is_trial is None:
+        tenant = session.exec(select(Tenant).where(Tenant.id == tid)).first()
+        is_trial = bool(tenant.is_trial) if tenant else None
+        if is_pg and tenant is not None:
+            import time as _t
+            _TRIAL_CACHE[int(tid)] = (_t.monotonic(), is_trial)
+    if is_trial is None:
+        return None
     if not user and current_salesperson_id.get():
         user = session.exec(select(User).where(User.id == current_salesperson_id.get(), User.tenant_id == tid)).first()
-    return tid if tenant and (tenant.is_trial or (user and (user.role or "").lower() == "demo")) else None
+    return tid if (is_trial or (user and (user.role or "").lower() == "demo")) else None
 
 
 def background_restricted(session, tenant_id, user_id=None):

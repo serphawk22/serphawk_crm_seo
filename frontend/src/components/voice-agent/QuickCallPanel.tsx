@@ -29,9 +29,13 @@ interface Props {
   autoCallLeadId?: number | null;
   /** Called when an attached automatic call provides its generated pitch text. */
   onPitchLoaded?: (pitch: string) => void;
+  /** Called when user clicks "New Call" or "Initiate Call Manually" to switch from an existing/auto call into fresh manual dial setup. */
+  onSwitchToManual?: () => void;
+  /** Whether the parent modal is still loading a suggested opening pitch in the background. */
+  pitchLoading?: boolean;
 }
 
-const PREFS_KEY = "voice_call_prefs";
+const PREFS_KEY = "voice_call_prefs_v2";
 // Explicit colours so native dropdown options stay readable in light and dark mode.
 const optionCls = "bg-white text-slate-800 dark:bg-zinc-800 dark:text-zinc-100";
 
@@ -68,14 +72,15 @@ function SpeakingWave() {
  * Two-way AI call: dials the prospect via Twilio, speaks the generated pitch, then listens to the
  * client's voice and answers each reply live until the call ends.
  */
-export default function QuickCallPanel({ entityType, entityId, entityName, defaultPhone, pitchText, notify, onCallStarted, initialCallId, autoCallLeadId, onPitchLoaded }: Props) {
+export default function QuickCallPanel({ entityType, entityId, entityName, defaultPhone, pitchText, notify, onCallStarted, initialCallId, autoCallLeadId, onPitchLoaded, onSwitchToManual, pitchLoading }: Props) {
   const [options, setOptions] = useState<VoiceAgentOptions | null>(null);
   const [voice, setVoice] = useState("nova");
-  const [accent, setAccent] = useState("american");
+  const [accent, setAccent] = useState("indian");
   const [language, setLanguage] = useState("en");
   const [phone, setPhone] = useState(defaultPhone || "");
   const [busy, setBusy] = useState<string | null>(null);
   const [call, setCall] = useState<AICall | null>(null);
+  const [manualMode, setManualMode] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(!!initialCallId);
   const [waitingAutoCall, setWaitingAutoCall] = useState(!!autoCallLeadId && !initialCallId);
   const [autoCallNotice, setAutoCallNotice] = useState<string | null>(null);
@@ -83,10 +88,22 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
   const [nowMs, setNowMs] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef(false);
+  const userChangedPrefsRef = useRef(false);
   const onPitchLoadedRef = useRef(onPitchLoaded);
   onPitchLoadedRef.current = onPitchLoaded;
   const onCallStartedRef = useRef(onCallStarted);
   onCallStartedRef.current = onCallStarted;
+  const onSwitchToManualRef = useRef(onSwitchToManual);
+  onSwitchToManualRef.current = onSwitchToManual;
+
+  const switchToManualCall = useCallback(() => {
+    setManualMode(true);
+    setWaitingAutoCall(false);
+    setLoadingInitial(false);
+    setAutoCallNotice(null);
+    setCall(null);
+    onSwitchToManualRef.current?.();
+  }, []);
 
   // Dropdowns use the built-in lists immediately; server lists replace them once loaded.
   const { voices, accents } = useMemo(() => voiceChoices(options, language), [options, language]);
@@ -153,7 +170,7 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
 
   // Attach directly to an already-started call (e.g. automatic lead call) when initialCallId is given.
   useEffect(() => {
-    if (!initialCallId) {
+    if (!initialCallId || manualMode) {
       setLoadingInitial(false);
       return;
     }
@@ -169,13 +186,13 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
       .catch(() => { /* fallback to setup view if call cannot be fetched */ })
       .finally(() => { if (active) setLoadingInitial(false); });
     return () => { active = false; };
-  }, [initialCallId, syncPitchFromCall]);
+  }, [initialCallId, manualMode, syncPitchFromCall]);
 
   // Wait for an automatic lead call triggered 2s after lead creation and attach straight into this same UI.
   // Never dump the user onto the manual setup form just because prep took a few extra seconds — only
   // surface a failure if the backend explicitly marked auto_call_status as "failed" or "skipped".
   useEffect(() => {
-    if (!autoCallLeadId || initialCallId || call) return;
+    if (!autoCallLeadId || initialCallId || call || manualMode) return;
     let active = true;
     let attempts = 0;
     setWaitingAutoCall(true);
@@ -229,7 +246,7 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
       clearTimeout(initialTimer);
       clearInterval(interval);
     };
-  }, [autoCallLeadId, initialCallId, call, syncPitchFromCall]);
+  }, [autoCallLeadId, initialCallId, call, manualMode, syncPitchFromCall]);
 
   // Poll continuously while a call is live (never pauses on mouse inactivity while user is on the phone).
   useEffect(() => {
@@ -290,15 +307,20 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
   }, [turns, lastTurnText, liveStatus, call?.summary]);
 
   const startCall = async () => {
-    if (!pitchText.trim()) return;
     setBusy("call");
-    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ voice, accent })); } catch { /* ignore */ }
+    if (userChangedPrefsRef.current) {
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify({ voice, accent })); } catch { /* ignore */ }
+    }
     try {
       const normalizedToNumber = phone.trim().replace(/\s+/g, "") || undefined;
+      const trimmedPitch = pitchText.trim();
       const r = await voiceAgentApi.quickCall({
         entity_type: entityType, entity_id: Number(entityId), to_number: normalizedToNumber,
-        voice, accent, language, pitch_text: pitchText,
+        voice, accent, language, pitch_text: trimmedPitch || undefined,
       });
+      if (r.pitch?.pitch_text) {
+        onPitchLoadedRef.current?.(r.pitch.pitch_text);
+      }
       setCall(r.call);
       notify(`Calling ${r.call.to_number}…`, "success");
       onCallStarted?.();
@@ -321,7 +343,7 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
     if (!call || !leadId || busy === "followup") return;
     setBusy("followup");
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      const token = typeof window !== "undefined" ? (localStorage.getItem("crm_token") || localStorage.getItem("token")) : null;
       const res = await fetch(`${API_BASE_URL}/leads/${leadId}/followup`, {
         method: "PATCH",
         headers: {
@@ -369,7 +391,7 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
             <Loader2 className="w-3 h-3 animate-spin" /> Initiating Call…
           </span>
         </div>
-        <div className="min-h-[200px] p-6 flex flex-col items-center justify-center text-center gap-2 bg-slate-50/40 dark:bg-zinc-950/40">
+        <div className="min-h-[200px] p-6 flex flex-col items-center justify-center text-center gap-2.5 bg-slate-50/40 dark:bg-zinc-950/40">
           <Loader2 className="w-5 h-5 animate-spin text-emerald-500" />
           <p className="text-xs font-semibold text-slate-600 dark:text-zinc-300">
             Initiating automatic AI call to {defaultPhone || entityName}…
@@ -377,6 +399,13 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
           <p className="text-[11px] text-slate-400 dark:text-zinc-500">
             The generated pitch and live conversation will appear here automatically.
           </p>
+          <button
+            type="button"
+            onClick={switchToManualCall}
+            className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-300 dark:border-emerald-500/40 bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors shadow-xs"
+          >
+            <PhoneCall className="w-3.5 h-3.5" /> Initiate Call Manually Instead
+          </button>
         </div>
       </div>
     );
@@ -408,13 +437,13 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Voice</label>
-            <select value={voice} onChange={(e) => setVoice(e.target.value)} className={inputCls}>
+            <select value={voice} onChange={(e) => { userChangedPrefsRef.current = true; setVoice(e.target.value); }} className={inputCls}>
               {voices.map((v) => <option key={v.id} value={v.id} className={optionCls}>{v.label} ({v.gender})</option>)}
             </select>
           </div>
           <div>
             <label className={labelCls}>Accent</label>
-            <select value={accent} onChange={(e) => setAccent(e.target.value)} className={inputCls}>
+            <select value={accent} onChange={(e) => { userChangedPrefsRef.current = true; setAccent(e.target.value); }} className={inputCls}>
               {accents.map((a) => <option key={a.id} value={a.id} className={optionCls}>{a.label}</option>)}
             </select>
           </div>
@@ -442,10 +471,10 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
             <span>Pre-call check failed — dialing is paused so the call doesn&apos;t drop right after answer. {options.twilio.webhook_problem}</span>
           </div>
         )}
-        <button type="button" onClick={startCall} disabled={busy === "call" || !!twilioMissing || !!options?.twilio.webhook_problem || !pitchText.trim()}
+        <button type="button" onClick={startCall} disabled={busy === "call" || !!twilioMissing || !!options?.twilio.webhook_problem}
           className="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-2xl font-bold shadow-lg hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:hover:translate-y-0 flex items-center justify-center gap-2">
           {busy === "call" ? <Loader2 className="w-5 h-5 animate-spin" /> : <PhoneCall className="w-5 h-5" />}
-          {busy === "call" ? "Preparing voice & dialing…" : `Call ${entityName || entityType} with AI`}
+          {busy === "call" ? "Connecting AI caller…" : pitchLoading && !pitchText.trim() ? `Call ${entityName || entityType} Now (Auto-Pitch)` : `Call ${entityName || entityType} with AI`}
         </button>
       </div>
     );
@@ -485,7 +514,7 @@ export default function QuickCallPanel({ entityType, entityId, entityName, defau
             <PhoneOff className="w-3.5 h-3.5" /> Hang up
           </button>
         ) : (
-          <button type="button" onClick={() => setCall(null)}
+          <button type="button" onClick={switchToManualCall}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-emerald-300 dark:border-emerald-500/30 bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors">
             <RotateCcw className="w-3.5 h-3.5" /> New Call
           </button>

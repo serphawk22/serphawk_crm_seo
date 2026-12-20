@@ -214,8 +214,40 @@ def build_vapi_prompt(ctx: vcs.LiveCallContext, agent_name: str) -> Tuple[str, s
     ist_hour = datetime.now(timezone(timedelta(hours=5, minutes=30))).hour
     tod = "good morning" if ist_hour < 12 else ("good afternoon" if ist_hour < 17 else "good evening")
 
+    reminder_info = meta.get("reminder_info") if isinstance(meta.get("reminder_info"), dict) else None
+
     # Phonetic-clean, context-aware opening greeting:
-    if prospect_first:
+    if reminder_info and reminder_info.get("is_reminder"):
+        mins_until = int(reminder_info.get("minutes_until") or 15)
+        mins_phrase = f"in about {mins_until} minutes" if mins_until > 2 else "in just a few minutes"
+        t_label = reminder_info.get("time_label") or "shortly"
+        greet_who = f"Hi {prospect_first}, {tod}!" if prospect_first else f"Hi, {tod}!"
+        if reminder_info.get("is_b2c_demo"):
+            course_part = f" for {reminder_info['course_name']}" if reminder_info.get("course_name") else ""
+            session_label = (
+                "campus counselling session"
+                if reminder_info.get("kind") == "walk_in"
+                else ("live webinar session" if reminder_info.get("kind") == "webinar" else "live demo session")
+            )
+            first_message = (
+                f"{greet_who} This is {agent_name} calling from {spoken_company} — "
+                f"just a quick friendly reminder that your {session_label}{course_part} starts {mins_phrase} at {t_label}. "
+                "Are you all set to join?"
+            )
+        elif reminder_info.get("kind") == "meeting":
+            m_title = reminder_info.get("title") or "our scheduled meeting"
+            first_message = (
+                f"{greet_who} This is {agent_name} calling from {spoken_company} — "
+                f"just giving you a quick heads-up that {m_title} starts {mins_phrase} at {t_label}. "
+                "Are you good to join as planned?"
+            )
+        else:
+            r_title = reminder_info.get("title") or "our scheduled follow-up"
+            first_message = (
+                f"{greet_who} This is {agent_name} calling from {spoken_company}, "
+                f"following up as scheduled regarding {r_title}... do you have a quick minute?"
+            )
+    elif prospect_first:
         first_message = f"Hi {prospect_first}, {tod}! This is {agent_name} calling from {spoken_company}... do you have a quick minute?"
     elif prospect_biz:
         first_message = f"Hi, {tod}! This is {agent_name} calling from {spoken_company} — am I reaching the team at {prospect_biz}?"
@@ -228,7 +260,22 @@ def build_vapi_prompt(ctx: vcs.LiveCallContext, agent_name: str) -> Tuple[str, s
         else (f" with {prospect_biz}" if prospect_biz else "")
     )
 
-    if meta.get("has_prior_history"):
+    if reminder_info and reminder_info.get("is_reminder"):
+        t_label = reminder_info.get("time_label") or "the scheduled time"
+        r_kind = "demo / counselling session" if reminder_info.get("is_b2c_demo") else "scheduled meeting"
+        link_hint = (
+            f" Joining link/location on file: {reminder_info.get('meeting_url') or reminder_info.get('location')}."
+            if (reminder_info.get("meeting_url") or reminder_info.get("location"))
+            else ""
+        )
+        opening_strategy = (
+            f"15-MINUTE REMINDER CALL FOR UPCOMING {r_kind.upper()} AT {t_label}:{link_hint} "
+            "Keep this super warm, helpful, and brief! "
+            "If they confirm they're joining: say 'Wonderful, our specialist/instructor will see you shortly! Have a great session, bye!' and call `endCall`. "
+            "If they ask for the link or details to be resent: call `flag_for_sales_rep` with reason 'Resend joining link before session', reassure them our team will message it right away, and wrap up warmly. "
+            "If they need to reschedule: ask what day and clock time works better, call `flag_for_sales_rep` with their `preferred_date` and `preferred_time`, confirm warmly, and call `endCall`."
+        )
+    elif meta.get("has_prior_history"):
         opening_strategy = (
             "PRIOR HISTORY DETECTED: Look at 'PRIOR INTERACTIONS, QUOTES & FOLLOW-UP HISTORY' and 'NOTES' in the Lead Dossier below. "
             "After they say yes/hello, naturally reference our previous conversation, quote, WhatsApp/email, or follow-up reason in ONE short casual sentence instead of pitching like a stranger!"

@@ -20,7 +20,12 @@ from database import TenantSettings
 from modules.tts_service import LANGUAGES, VOICE_IDS
 
 _TTL_SECONDS = 2.0
+_PG_TTL_SECONDS = 30.0
 _cache: Dict[int, tuple] = {}
+
+
+def _effective_ttl() -> float:
+    return _PG_TTL_SECONDS if getattr(getattr(database.engine, "dialect", None), "name", "") == "postgresql" else _TTL_SECONDS
 
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 ROLES = {"SuperAdmin", "Admin", "SalesManager", "Sales", "Employee", "Intern", "Client", "Supplier", "Demo",
@@ -351,7 +356,7 @@ def get_stored(tenant_id: int, use_cache: bool = True):
     """(preset, stored settings dict) for a tenant; no defaults merged."""
     now = time.monotonic()
     hit = _cache.get(int(tenant_id))
-    if use_cache and hit and now - hit[0] < _TTL_SECONDS:
+    if use_cache and hit and now - hit[0] < _effective_ttl():
         return hit[1], dict(hit[2])
     preset, stored = _load(int(tenant_id))
     _cache[int(tenant_id)] = (now, preset, stored)

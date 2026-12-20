@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from sqlalchemy import event, update
@@ -34,6 +34,7 @@ PARENT_FEATURE_KEY = "calls"
 LEAD_DELAY_SECONDS = 2.0
 PITCH_TIMEOUT_SECONDS = 1.6
 RETRY_DELAY_SECONDS = 3.0
+DUPLICATE_WINDOW_MINUTES = 3
 _ACTIVE_CALL_STATUSES = ("queued", "initiated", "ringing", "in-progress")
 
 
@@ -176,23 +177,22 @@ def _already_called(session: SASession, tenant_id: int, lead_id: int, number: st
     ).first()
     if existing_for_lead is not None:
         return f"Lead already has call #{existing_for_lead}"
-    others = session.exec(
-        select(Lead.phone, Lead.auto_call_status).where(
-            Lead.tenant_id == tenant_id,
-            Lead.id != lead_id,
-            Lead.auto_call_status.in_(("queued", "dialed")),
-        )
-    ).all()
-    if any(lead_calls.phone_key(phone) == key for phone, _ in others):
-        return "Another lead with this phone was already auto-called"
-    active_numbers = session.exec(
-        select(AICall.to_number).where(
+    # Only guard against *recent* duplicates (double-submit / same number on a burst of leads). A permanent
+    # phone-wide block made every later new lead with the same number (e.g. a rep testing with their own
+    # phone) silently skip its automatic call, and a stuck "in-progress" row blocked dialing forever.
+    now = _now()
+    recent_cutoff = now - timedelta(minutes=DUPLICATE_WINDOW_MINUTES)
+    recent = session.exec(
+        select(AICall.to_number, AICall.status, AICall.created_at).where(
             AICall.tenant_id == tenant_id,
-            AICall.status.in_(_ACTIVE_CALL_STATUSES),
+            AICall.created_at >= recent_cutoff.replace(tzinfo=None),
         )
     ).all()
-    if any(lead_calls.phone_key(value) == key for value in active_numbers):
-        return "An active AI call to this phone number is already in progress"
+    for value, status, created in recent:
+        if lead_calls.phone_key(value) != key:
+            continue
+        if status in _ACTIVE_CALL_STATUSES:
+            return "An active AI call to this phone number is already in progress"
     return None
 
 
@@ -249,7 +249,9 @@ def _prepare_pitch(session: SASession, lead: Lead, user: User,
         pitch_text=text, language=lang, voice=profile.voice, accent=acc,
         style="friendly", speed=1.0, created_by=user_id, tenant_id=lead_tenant_id,
     )
-    pitch.audio_url = voice_router._pitch_audio(pitch, session)
+    from modules import realtime_voice
+    if not realtime_voice.REALTIME_ENABLED:
+        pitch.audio_url = voice_router._pitch_audio(pitch, session)
     session.add(pitch)
     session.commit()
     session.refresh(pitch)

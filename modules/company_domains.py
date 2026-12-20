@@ -78,11 +78,31 @@ def canonical_origin(tenant_id):
     return platform_origin()
 
 
+_DOMAIN_CACHE: dict = {}
+_DOMAIN_TTL_PG = 60.0
+
+
+def invalidate_domain_cache(slug: str | None = None) -> None:
+    if slug is None:
+        _DOMAIN_CACHE.clear()
+    else:
+        _DOMAIN_CACHE.pop(slug, None)
+
+
 def active_tenant_id(slug):
+    is_pg = getattr(getattr(database.engine, "dialect", None), "name", "") == "postgresql"
+    if is_pg:
+        now = time.monotonic()
+        hit = _DOMAIN_CACHE.get(slug)
+        if hit and (now - hit[0]) < _DOMAIN_TTL_PG:
+            return hit[1]
     with Session(database.engine) as session:
         row = session.exec(select(TenantDomain).where(TenantDomain.slug == slug, TenantDomain.retired == False)
                            .execution_options(skip_tenant=True)).first()
-        return row.tenant_id if row else None
+        tid = row.tenant_id if row else None
+    if is_pg:
+        _DOMAIN_CACHE[slug] = (time.monotonic(), tid)
+    return tid
 
 
 def signature(method, target, host, timestamp, body, ip=""):
@@ -121,7 +141,7 @@ async def resolve_request(request):
     host = request.headers.get("x-company-host")
     required = configured()
     # Provider webhooks retain their independently authenticated contracts.
-    exempt = request.url.path.startswith(("/webhook/", "/voice-agent/twilio/", "/static/")) or request.url.path in {
+    exempt = request.url.path.startswith(("/webhook/", "/voice-agent/twilio/", "/voice-agent/vapi/", "/static/")) or request.url.path in {
         "/health", "/leads/webhook", "/api/leads/webhook", "/leads/intake", "/auth/google/callback"}
     local_development = is_local_dev_request(request)
     if not host:

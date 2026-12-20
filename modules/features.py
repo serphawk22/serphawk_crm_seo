@@ -72,12 +72,16 @@ _FEATURES: List[Feature] = [
     _f("calls", "Calls", "Work",
        path_prefixes=("/calls", "/scheduled-calls", "/voice-agent", "/calling-agent-logs"),
        path_regexes=(r"^/(clients|leads|contacts)/\d+/simulate-call$",),
-       public_prefixes=("/voice-agent/twilio/",)),
+       public_prefixes=("/voice-agent/twilio/", "/voice-agent/vapi/")),
     # Sub-option of Calls: off for every existing client until an admin turns it on, and never
     # effective while the parent Calls module is off (enforced in _resolve and at trigger time).
     _f("auto_call_new_leads", "Automatic calling on new leads", "Work",
        "Dial a new lead with the AI voice agent shortly after it is created. Only applies when Calls is on.",
        default_on=False, parent_key="calls"),
+    _f("calling_reminders", "15-minute AI calling reminders before meetings & demos", "Work",
+       "Automatically place a natural AI reminder call and alert the rep 15 minutes before a scheduled B2B meeting, "
+       "B2C demo/webinar/walk-in, or scheduled call. Only applies when Calls is on.",
+       default_on=True, parent_key="calls"),
     # AI admission counsellor: new-lead calls qualify the student (interest, background, goals),
     # discuss the tenant's course catalog and answer questions. Superadmin switch per client.
     _f("ai_student_counsellor", "AI admission counsellor calls", "Work",
@@ -174,7 +178,12 @@ _FEATURES.extend(_f(f"dashboard_b2c_{key}", label, "Dashboard B2C sections", def
 FEATURES: Dict[str, Feature] = {f.key: f for f in _FEATURES}
 
 _TTL_SECONDS = 2.0
+_PG_TTL_SECONDS = 30.0
 _cache: Dict[int, Tuple[float, Dict[str, bool]]] = {}
+
+
+def _effective_ttl() -> float:
+    return _PG_TTL_SECONDS if getattr(getattr(database.engine, "dialect", None), "name", "") == "postgresql" else _TTL_SECONDS
 
 
 def invalidate(tenant_id: Optional[int] = None) -> None:
@@ -225,7 +234,7 @@ def effective_features(tenant_id: Optional[int], use_cache: bool = True) -> Dict
     tenant_id = int(tenant_id)
     now = time.monotonic()
     hit = _cache.get(tenant_id)
-    if use_cache and hit and now - hit[0] < _TTL_SECONDS:
+    if use_cache and hit and now - hit[0] < _effective_ttl():
         return dict(hit[1])
     result = _resolve(_load_rows(tenant_id))
     _cache[tenant_id] = (now, result)

@@ -57,6 +57,48 @@ engine = create_engine(
     connect_args=connect_args
 )
 
+# Avoid paying a cross-region `SELECT 1` pre-ping round-trip on a pooled PostgreSQL connection
+# that was returned healthy just moments ago, while still pinging connections idle >= 45s.
+if DATABASE_URL and DATABASE_URL.startswith("postgresql"):
+    import time as _time
+    from sqlalchemy import event as _sa_event
+
+    _PRE_PING_IDLE_SECONDS = 45.0
+
+    @_sa_event.listens_for(engine, "checkin")
+    def _record_pg_checkin(dbapi_conn, conn_record):
+        if dbapi_conn is not None:
+            conn_record.info["_last_checkin_mono"] = _time.monotonic()
+
+    _orig_do_ping = engine.dialect.do_ping
+
+    def _idle_aware_do_ping(dbapi_conn):
+        # ConnectionFairy / raw connection: find matching PoolProxiedConnection record timestamp if recent
+        try:
+            now_mono = _time.monotonic()
+            last = getattr(dbapi_conn, "_sh_last_ok_mono", 0.0)
+            if last and (now_mono - last) < _PRE_PING_IDLE_SECONDS:
+                return True
+            ok = _orig_do_ping(dbapi_conn)
+            if ok:
+                try:
+                    setattr(dbapi_conn, "_sh_last_ok_mono", now_mono)
+                except Exception:
+                    pass
+            return ok
+        except Exception:
+            return _orig_do_ping(dbapi_conn)
+
+    @_sa_event.listens_for(engine, "after_cursor_execute")
+    def _mark_pg_conn_healthy(conn, cursor, statement, parameters, context, executemany):
+        try:
+            raw = conn.connection.dbapi_connection
+            setattr(raw, "_sh_last_ok_mono", _time.monotonic())
+        except Exception:
+            pass
+
+    engine.dialect.do_ping = _idle_aware_do_ping
+
 
 
 class Tenant(SQLModel, table=True):
@@ -2963,4 +3005,38 @@ class BlogPost(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow, index=True)
     updated_at: datetime = Field(default_factory=_utcnow)
     tenant_id: Optional[int] = Field(default=1)
+
+
+class CallReminder(SQLModel, table=True):
+    """Scheduled AI calling reminders (e.g. 15 minutes before B2B meetings, B2C institute demos,
+    webinars, walk-ins, scheduled calls, or manual calling reminders).
+    """
+    __tablename__ = "call_reminders"
+    tenant_id: Optional[int] = Field(default=None, foreign_key="tenants.id", index=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    # "meeting" | "demo_session" | "webinar" | "walk_in" | "scheduled_call" | "manual"
+    source_type: str = Field(default="manual", max_length=50, index=True)
+    source_id: Optional[int] = Field(default=None, index=True)
+    entity_type: str = Field(default="lead", max_length=30)  # "lead" | "client" | "contact"
+    entity_id: Optional[int] = Field(default=None, index=True)
+    lead_id: Optional[int] = Field(default=None, foreign_key="leads.id", index=True)
+    title: str = Field(max_length=500)
+    event_at: Optional[datetime] = Field(default=None, index=True)
+    remind_at: datetime = Field(index=True)
+    offset_minutes: int = Field(default=15)
+    auto_call: bool = Field(default=True)
+    to_number: Optional[str] = Field(default=None, max_length=50)
+    meeting_url: Optional[str] = Field(default=None, max_length=1000)
+    location: Optional[str] = Field(default=None, max_length=500)
+    notes: Optional[str] = Field(default=None, sa_column=Column(Text))
+    # "pending" | "processing" | "completed" | "skipped" | "failed" | "cancelled"
+    status: str = Field(default="pending", max_length=30, index=True)
+    ai_call_id: Optional[int] = Field(default=None, foreign_key="ai_calls.id")
+    notified_at: Optional[datetime] = Field(default=None)
+    called_at: Optional[datetime] = Field(default=None)
+    error: Optional[str] = Field(default=None, sa_column=Column(Text))
+    created_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
 

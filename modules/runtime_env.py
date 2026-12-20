@@ -30,6 +30,9 @@ import os
 _DEPLOYMENT_MARKERS = (
     "RAILWAY_ENVIRONMENT",
     "RAILWAY_SERVICE_NAME",
+    "K_SERVICE",
+    "K_REVISION",
+    "GAE_SERVICE",
     "RENDER",
     "DYNO",
     "HEROKU_APP_NAME",

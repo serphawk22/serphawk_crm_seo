@@ -1229,6 +1229,7 @@
     "invoices": "Invoices"
   },
   "calls": {
+    "select_team_member": "Select team member...",
     "title": "Calls",
     "logged_suffix": "logged",
     "scheduled_suffix": "scheduled",

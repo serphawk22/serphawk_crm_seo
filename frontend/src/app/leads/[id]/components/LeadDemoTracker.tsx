@@ -94,6 +94,6 @@ export default function LeadDemoTracker({ leadId }: { leadId: string | string[] 
     {loading ? <div className="mt-4 flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin text-sky-800" /></div> : <div className="mt-4 divide-y divide-[var(--border)]">
       {demos.map(demo => <div key={demo.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="text-sm font-medium">{new Date(demo.scheduled_at).toLocaleString()}</p>{demo.notes && <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{demo.notes}</p>}{demo.meeting_url && <a href={demo.meeting_url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-sky-800 hover:underline dark:text-sky-300">Open meeting <ExternalLink className="h-3 w-3" /></a>}</div>{canManage ? <select aria-label={`Demo status for ${new Date(demo.scheduled_at).toLocaleDateString()}`} value={demo.status} onChange={event => void updateStatus(demo.id, event.target.value as LeadDemo["status"])} className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-sm">{DEMO_STATUSES.map(status => <option key={status}>{status}</option>)}</select> : <span className="rounded bg-[var(--background)] px-2.5 py-1 text-xs font-medium">{demo.status}</span>}</div>)}
   {!demos.length && <p className="py-3 text-sm text-[var(--text-secondary)]">No demos scheduled.</p>}
-+    </div>}
-+  </section>;
+    </div>}
+  </section>;
 }

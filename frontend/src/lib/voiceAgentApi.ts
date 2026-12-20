@@ -156,6 +156,31 @@ export interface VoiceAgentStats {
   pitches: number;
 }
 
+export interface CallReminderItem {
+  id: number;
+  tenant_id: number | null;
+  source_type: 'meeting' | 'demo_session' | 'webinar' | 'walk_in' | 'scheduled_call' | 'manual' | string;
+  source_id: number | null;
+  entity_type: EntityType;
+  entity_id: number | null;
+  lead_id: number | null;
+  title: string;
+  event_at: string | null;
+  remind_at: string;
+  offset_minutes: number;
+  auto_call: boolean;
+  to_number: string | null;
+  meeting_url: string | null;
+  location: string | null;
+  notes: string | null;
+  status: 'pending' | 'processing' | 'completed' | 'skipped' | 'failed' | 'cancelled' | string;
+  ai_call_id: number | null;
+  notified_at: string | null;
+  called_at: string | null;
+  error: string | null;
+  created_at: string | null;
+}
+
 // ─── Built-in voice settings (mirror modules/tts_service.py) ─────────────────
 // Used so the Voice/Accent dropdowns are always populated, even before /options loads.
 export const TTS_VOICES: VoiceOption[] = [
@@ -214,9 +239,23 @@ const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
 /** Backend returns `/static/audio/x.mp3`; make it playable from the frontend origin. */
 export const audioSrc = (url: string | null | undefined) => (url ? (url.startsWith('http') ? url : `${API_BASE_URL}${url}`) : '');
 
+let _optionsCache: { ts: number; promise: Promise<VoiceAgentOptions> } | null = null;
+const OPTIONS_CACHE_TTL_MS = 30_000;
+
 export const voiceAgentApi = {
   /** `recheck: true` forces a fresh probe of the TwiML webhook base instead of the cached result. */
-  options: (recheck = false) => request<VoiceAgentOptions>(`/options${recheck ? '?recheck=1' : ''}`),
+  options: (recheck = false) => {
+    const now = Date.now();
+    if (!recheck && _optionsCache && now - _optionsCache.ts < OPTIONS_CACHE_TTL_MS) {
+      return _optionsCache.promise;
+    }
+    const p = request<VoiceAgentOptions>(`/options${recheck ? '?recheck=1' : ''}`).catch((err) => {
+      if (_optionsCache?.promise === p) _optionsCache = null;
+      throw err;
+    });
+    if (!recheck) _optionsCache = { ts: now, promise: p };
+    return p;
+  },
   stats: () => request<VoiceAgentStats>('/stats'),
   entities: (type: EntityType) => request<{ entities: Entity[] }>(`/entities?type=${type}`),
 
@@ -262,4 +301,27 @@ export const voiceAgentApi = {
   createKnowledge: (body: Partial<KnowledgeItem>) => post<{ ok: true; item: KnowledgeItem }>('/knowledge', body),
   updateKnowledge: (id: number, body: Partial<KnowledgeItem>) => put<{ ok: true; item: KnowledgeItem }>(`/knowledge/${id}`, body),
   deleteKnowledge: (id: number) => del<{ ok: true }>(`/knowledge/${id}`),
+
+  reminders: (leadId?: number, status?: string) => {
+    const params = new URLSearchParams();
+    if (leadId != null) params.set('lead_id', String(leadId));
+    if (status) params.set('status', status);
+    const qs = params.toString();
+    return request<{ reminders: CallReminderItem[] }>(`/reminders${qs ? `?${qs}` : ''}`);
+  },
+  createReminder: (body: {
+    entity_type: EntityType;
+    entity_id: number;
+    title?: string;
+    remind_at?: string;
+    event_at?: string;
+    offset_minutes?: number;
+    auto_call?: boolean;
+    to_number?: string;
+    meeting_url?: string;
+    location?: string;
+    notes?: string;
+  }) => post<{ ok: true; reminder: CallReminderItem }>('/reminders', body),
+  cancelReminder: (id: number) => del<{ ok: true; reminder: CallReminderItem }>(`/reminders/${id}`),
+  checkReminders: () => request<{ ok: boolean; processed: number; calls_placed: number }>('/reminders/check'),
 };

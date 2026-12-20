@@ -85,13 +85,15 @@ def _tenant_or_404(session: Session, tenant_id: int) -> Tenant:
 # ── Current tenant ───────────────────────────────────────────────────────────
 @router.get("/me/features")
 def my_features(response: Response, session: Session = Depends(get_session)):
+    import database as _db
     response.headers["Cache-Control"] = "no-store"
     user = _user(session)
     tid = _my_tenant(user)
-    preset, _ = tenant_settings.get_stored(tid, use_cache=False) if tid else (None, {})
-    settings = tenant_settings.get_settings(tid, use_cache=False)
+    use_cache = getattr(getattr(_db.engine, "dialect", None), "name", "") == "postgresql"
+    preset, _ = tenant_settings.get_stored(tid, use_cache=use_cache) if tid else (None, {})
+    settings = tenant_settings.get_settings(tid, use_cache=use_cache)
     from modules.sales_access import effective_modules
-    enabled = effective_modules(tid, _role(user), use_cache=False)
+    enabled = effective_modules(tid, _role(user), use_cache=use_cache)
     if tid and enabled.get("institute") and not settings.get("lead_statuses"):
         from addons.institute.routes import LEAD_STAGES
         settings = {**settings, "lead_statuses": list(LEAD_STAGES)}

@@ -55,17 +55,19 @@ def get_domain(session, tid):
 @router.get("/internal/company-brand")
 def public_brand(session=Depends(get_session)):
     from addons.lead_capture.routes import website_leads_enabled
+    import database as _db
 
     company = domains.request_company.get()
     if not company:
         return {"company": False}
     tid = company["tenant_id"]
+    use_cache = getattr(getattr(_db.engine, "dialect", None), "name", "") == "postgresql"
     with using_tenant(tid):
         tenant = session.get(Tenant, tid)
-        settings = tenant_settings.get_settings(tid, use_cache=False)
+        settings = tenant_settings.get_settings(tid, use_cache=use_cache)
         brand_name = settings.get("brand_name") or (tenant.business_name if tenant else None) or (tenant.name if tenant else None) or "Company"
         lead_form_available = bool(
-            settings.get("lead_form_published") and domains.configured() and website_leads_enabled(tid, use_cache=False)
+            settings.get("lead_form_published") and domains.configured() and website_leads_enabled(tid, use_cache=use_cache)
         )
         return {"company": True, "brand_name": brand_name,
                 "lead_form_available": lead_form_available,
@@ -103,6 +105,7 @@ def assign_domain(tenant_id: int, body: DomainBody, session=Depends(get_session)
     except IntegrityError:
         session.rollback()
         raise HTTPException(409, "Subdomain already reserved; choose another name")
+    domains.invalidate_domain_cache(body.slug)
     return domains.domain_info(row)
 
 
@@ -115,6 +118,7 @@ def retire_domain(tenant_id: int, session=Depends(get_session)):
     row.retired = True
     session.add(row)
     session.commit()
+    domains.invalidate_domain_cache(row.slug)
     return domains.domain_info(row)
 
 

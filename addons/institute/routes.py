@@ -183,6 +183,8 @@ class LeadDemoCreateRequest(BaseModel):
     scheduled_at: datetime
     meeting_url: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = True
+    reminder_minutes: Optional[int] = 15
 
 
 class LeadDemoUpdateRequest(BaseModel):
@@ -190,12 +192,16 @@ class LeadDemoUpdateRequest(BaseModel):
     status: Optional[str] = None
     meeting_url: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = None
+    reminder_minutes: Optional[int] = None
 
 
 class LeadWalkInCreateRequest(BaseModel):
     scheduled_at: datetime
     location: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = True
+    reminder_minutes: Optional[int] = 15
 
 
 class LeadWalkInUpdateRequest(BaseModel):
@@ -203,12 +209,16 @@ class LeadWalkInUpdateRequest(BaseModel):
     status: Optional[str] = None
     location: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = None
+    reminder_minutes: Optional[int] = None
 
 
 class LeadWebinarCreateRequest(BaseModel):
     scheduled_at: datetime
     meeting_url: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = True
+    reminder_minutes: Optional[int] = 15
 
 
 class LeadWebinarUpdateRequest(BaseModel):
@@ -216,6 +226,8 @@ class LeadWebinarUpdateRequest(BaseModel):
     status: Optional[str] = None
     meeting_url: Optional[str] = None
     notes: Optional[str] = None
+    call_reminder: Optional[bool] = None
+    reminder_minutes: Optional[int] = None
 
 
 class BackgroundDetailsUpdateRequest(BaseModel):
@@ -431,6 +443,19 @@ def schedule_lead_demo(lead_id: int, body: LeadDemoCreateRequest, session: Sessi
     session.add(lead)
     session.commit()
     session.refresh(demo)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="demo_session",
+            record=demo,
+            lead=lead,
+            enabled=body.call_reminder is not False,
+            offset_minutes=body.reminder_minutes if body.reminder_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] demo reminder sync warning: {exc}")
     return {"demo_session": _lead_demo_dict(demo)}
 
 
@@ -443,6 +468,8 @@ def update_lead_demo_session(demo_session_id: int, body: LeadDemoUpdateRequest, 
     lead = session.get(Lead, demo.lead_id)
     _require_lead_demo_access(lead, actor)
     data = body.dict(exclude_unset=True)
+    rem_enabled = data.pop("call_reminder", None)
+    rem_minutes = data.pop("reminder_minutes", None)
     if data.get("status") not in (None, "Scheduled", "Attended", "Missed", "Not Attended", "Cancelled"):
         raise HTTPException(status_code=422, detail="Choose Scheduled, Attended, Missed, Not Attended, or Cancelled")
     for key, value in data.items():
@@ -457,6 +484,19 @@ def update_lead_demo_session(demo_session_id: int, body: LeadDemoUpdateRequest, 
         session.add(lead)
     session.commit()
     session.refresh(demo)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="demo_session",
+            record=demo,
+            lead=lead,
+            enabled=rem_enabled is not False,
+            offset_minutes=rem_minutes if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] demo reminder update warning: {exc}")
     return {"demo_session": _lead_demo_dict(demo)}
 
 
@@ -629,6 +669,19 @@ def schedule_lead_walkin(lead_id: int, body: LeadWalkInCreateRequest, session: S
     session.add(lead)
     session.commit()
     session.refresh(wk)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="walk_in",
+            record=wk,
+            lead=lead,
+            enabled=body.call_reminder is not False,
+            offset_minutes=body.reminder_minutes if body.reminder_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] walk-in reminder sync warning: {exc}")
     return {"walk_in": _lead_walkin_dict(wk)}
 
 
@@ -641,6 +694,8 @@ def update_lead_walkin(walk_in_id: int, body: LeadWalkInUpdateRequest, session: 
     lead = session.get(Lead, wk.lead_id)
     _require_lead_schedule_access(lead, actor)
     data = body.dict(exclude_unset=True)
+    rem_enabled = data.pop("call_reminder", None)
+    rem_minutes = data.pop("reminder_minutes", None)
     if data.get("status") not in (None, "Scheduled", "Attended", "Not Attended", "Missed", "Cancelled"):
         raise HTTPException(status_code=422, detail="Choose Scheduled, Attended, Not Attended, Missed, or Cancelled")
     for key, value in data.items():
@@ -655,6 +710,19 @@ def update_lead_walkin(walk_in_id: int, body: LeadWalkInUpdateRequest, session: 
         session.add(lead)
     session.commit()
     session.refresh(wk)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="walk_in",
+            record=wk,
+            lead=lead,
+            enabled=rem_enabled is not False,
+            offset_minutes=rem_minutes if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] walk-in reminder update warning: {exc}")
     return {"walk_in": _lead_walkin_dict(wk)}
 
 
@@ -689,6 +757,19 @@ def schedule_lead_webinar(lead_id: int, body: LeadWebinarCreateRequest, session:
     session.add(lead)
     session.commit()
     session.refresh(wb)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="webinar",
+            record=wb,
+            lead=lead,
+            enabled=body.call_reminder is not False,
+            offset_minutes=body.reminder_minutes if body.reminder_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] webinar reminder sync warning: {exc}")
     return {"webinar": _lead_webinar_dict(wb)}
 
 
@@ -701,6 +782,8 @@ def update_lead_webinar(webinar_id: int, body: LeadWebinarUpdateRequest, session
     lead = session.get(Lead, wb.lead_id)
     _require_lead_schedule_access(lead, actor)
     data = body.dict(exclude_unset=True)
+    rem_enabled = data.pop("call_reminder", None)
+    rem_minutes = data.pop("reminder_minutes", None)
     if data.get("status") not in (None, "Scheduled", "Attended", "Not Attended", "Missed", "Cancelled"):
         raise HTTPException(status_code=422, detail="Choose Scheduled, Attended, Not Attended, Missed, or Cancelled")
     for key, value in data.items():
@@ -715,6 +798,19 @@ def update_lead_webinar(webinar_id: int, body: LeadWebinarUpdateRequest, session
         session.add(lead)
     session.commit()
     session.refresh(wb)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_institute_session(
+            session,
+            source_type="webinar",
+            record=wb,
+            lead=lead,
+            enabled=rem_enabled is not False,
+            offset_minutes=rem_minutes if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[institute] webinar reminder update warning: {exc}")
     return {"webinar": _lead_webinar_dict(wb)}
 
 

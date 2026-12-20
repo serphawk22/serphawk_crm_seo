@@ -501,6 +501,12 @@ def _audit_log_changes(session, flush_context):
                 action="DELETE"
             ))
 
+    if any(isinstance(o, User) for o in (session.new | session.dirty | session.deleted)):
+        _USER_TENANT_CACHE.clear()
+    if any(isinstance(o, Tenant) for o in (session.new | session.dirty | session.deleted)):
+        from modules import demo_usage as _du
+        _du.invalidate_trial_cache()
+
     if audit_entries:
         try:
             from sqlalchemy import insert
@@ -588,6 +594,10 @@ def _require_roles(session: Session, allowed_roles):
     raise HTTPException(status_code=403, detail="Forbidden")
 
 
+_USER_TENANT_CACHE: dict = {}
+_USER_TENANT_TTL_PG = 15.0
+
+
 class APIIntelligenceMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         from modules import sales_access
@@ -634,32 +644,55 @@ class APIIntelligenceMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         operator = False
 
-        # Twilio voice webhooks and static audio are unauthenticated and latency-critical
+        # Twilio / Vapi voice webhooks and static audio are unauthenticated and latency-critical
         # (Twilio drops a call after ~15s), so they skip the user lookup entirely.
-        if path.startswith(("/voice-agent/twilio/", "/static/")):
+        if path.startswith(("/voice-agent/twilio/", "/voice-agent/vapi/", "/static/")):
             current_tenant_id.set(-1)
         elif claimed_uid:
-            def _resolve_identity(uid: int, pv: Optional[str]):
-                """-> (user id or None, tenant id). Unknown users and stale tokens are anonymous (-1),
-                never unscoped."""
+            def _load_user_snapshot(uid: int, pv: Optional[str]):
+                is_pg = getattr(getattr(engine, "dialect", None), "name", "") == "postgresql"
+                if is_pg and pv is not None:
+                    import time as _t
+                    hit = _USER_TENANT_CACHE.get((uid, pv))
+                    if hit and (_t.monotonic() - hit[0]) < _USER_TENANT_TTL_PG:
+                        return hit[1]
                 with Session(engine) as session:
                     user_obj = session.get(User, uid)
                     if not user_obj:
-                        return None, -1, False, None
+                        return None
                     if pv is not None and auth_tokens.password_fingerprint(user_obj.password) != pv:
-                        return None, -1, False, None  # password changed since the token was issued
+                        return None  # password changed since the token was issued
                     user_role = _normalize_role(user_obj.role)
                     if not user_obj.is_active:
-                        return None, -1, False, None  # removed or disabled account
-                    company_domains.check_user(user_obj)
-                    if user_role == "SuperAdmin":
-                        # Platform operators have no tenant CRM context. Use a
-                        # tenant Admin login to work with that company's records.
-                        return uid, -1, True, (uid, user_role, user_obj.name, user_obj.email)
-                    # Force tenant_id to be the user's actual tenant in the DB
-                    if not user_obj.tenant_id or user_obj.tenant_id < 1:
-                        return None, -1, False, None
-                    return uid, user_obj.tenant_id, False, (uid, user_role, user_obj.name, user_obj.email)
+                        return None  # removed or disabled account
+                    from types import SimpleNamespace
+                    snap = SimpleNamespace(
+                        id=uid,
+                        role=user_role,
+                        name=user_obj.name,
+                        email=user_obj.email,
+                        tenant_id=user_obj.tenant_id,
+                    )
+                    if is_pg and pv is not None:
+                        import time as _t
+                        _USER_TENANT_CACHE[(uid, pv)] = (_t.monotonic(), snap)
+                    return snap
+
+            def _resolve_identity(uid: int, pv: Optional[str]):
+                """-> (user id or None, tenant id). Unknown users and stale tokens are anonymous (-1),
+                never unscoped."""
+                snap = _load_user_snapshot(uid, pv)
+                if not snap:
+                    return None, -1, False, None
+                company_domains.check_user(snap)
+                if snap.role == "SuperAdmin":
+                    # Platform operators have no tenant CRM context. Use a
+                    # tenant Admin login to work with that company's records.
+                    return uid, -1, True, (uid, snap.role, snap.name, snap.email)
+                # Force tenant_id to be the user's actual tenant in the DB
+                if not snap.tenant_id or snap.tenant_id < 1:
+                    return None, -1, False, None
+                return uid, snap.tenant_id, False, (uid, snap.role, snap.name, snap.email)
 
             # Blocking DB call: run it in the threadpool so it doesn't stall the event loop
             # (which delayed every other request, including Twilio webhooks).
@@ -710,13 +743,17 @@ class APIIntelligenceMiddleware(BaseHTTPMiddleware):
         if demo_usage.request_policy(request.method, path) and not current_salesperson_id.get():
             return JSONResponse(status_code=401, content={"detail": "Sign in to use paid services"})
         if gated_tenant and gated_tenant > 0 and current_salesperson_id.get():
-            def _demo_policy():
-                with Session(engine) as session:
-                    from types import SimpleNamespace
-                    person = sales_access.actor.get()
-                    actor_snapshot = SimpleNamespace(tenant_id=gated_tenant, role=person[1]) if person else None
-                    return demo_usage.restricted_tenant(session, user=actor_snapshot)
-            demo_tid = await run_in_threadpool(_demo_policy)
+            person = sales_access.actor.get()
+            hit, cached_demo_tid = demo_usage.cached_restricted_tenant(gated_tenant, person[1] if person else None)
+            if hit:
+                demo_tid = cached_demo_tid
+            else:
+                def _demo_policy():
+                    with Session(engine) as session:
+                        from types import SimpleNamespace
+                        actor_snapshot = SimpleNamespace(tenant_id=gated_tenant, role=person[1]) if person else None
+                        return demo_usage.restricted_tenant(session, user=actor_snapshot)
+                demo_tid = await run_in_threadpool(_demo_policy)
             demo_usage.demo_context.set(demo_tid if demo_tid else demo_usage.UNRESTRICTED)
             if demo_tid:
                 policy = demo_usage.request_policy(request.method, path)
@@ -755,6 +792,8 @@ async def global_exception_handler(request: Request, exc: Exception):
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
+from fastapi.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(APIIntelligenceMiddleware)
 
 from routers.company_domains import router as company_domains_router
@@ -970,6 +1009,13 @@ def on_startup():
             print(f"[startup] RLS_MODE=enforce could not start, ORM scoping only: {type(e).__name__}: {e}")
 
     print("[startup] automatic inbox sync, reply checks, follow-up reminders, and database keepalive are disabled.")
+
+    # Server-side AI calling-reminder scheduler: fires 15-min-before reminder calls even with no browser open.
+    try:
+        from modules import call_reminders as _cr
+        _cr.start_background_sweeper()
+    except Exception as e:
+        print(f"[startup] call reminder scheduler could not start: {e}")
 
     # Tenant ID Migrations (Dynamic reflection to catch all models)
     from sqlmodel import SQLModel
@@ -8749,6 +8795,8 @@ class ScheduledCallCreateRequest(BaseModel):
     pitch: Optional[str] = None
     notes: Optional[str] = None
     assigned_to: Optional[str] = None
+    call_reminder: Optional[bool] = True
+    reminder_minutes: Optional[int] = 15
 
 
 def _sched_dict(s: ScheduledCall, session: Session = None) -> dict:
@@ -8874,6 +8922,17 @@ def create_scheduled_call(body: ScheduledCallCreateRequest, session: Session = D
     _sync_scheduled_call_followup(session, sc)
     session.commit()
     session.refresh(sc)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_scheduled_call(
+            session,
+            sc,
+            enabled=body.call_reminder is not False,
+            offset_minutes=body.reminder_minutes if body.reminder_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[ScheduledCalls] reminder sync warning: {exc}")
 
     # Send email notification if entity_email provided
     if body.entity_email:
@@ -8912,9 +8971,11 @@ def update_scheduled_call(sc_id: int, body: Dict[str, Any], session: Session = D
     if not sc:
         raise HTTPException(status_code=404, detail="Scheduled call not found")
     allowed = {"title", "scheduled_at", "entity_type", "entity_id", "entity_name",
-               "entity_email", "pitch", "notes", "assigned_to"}
+               "entity_email", "pitch", "notes", "assigned_to", "call_reminder", "reminder_minutes", "status"}
     if set(body) - allowed:
         raise HTTPException(status_code=422, detail="Unsupported scheduled call fields")
+    rem_enabled = body.pop("call_reminder", None)
+    rem_minutes = body.pop("reminder_minutes", None)
     if "assigned_to" in body:
         body["assigned_to"] = _call_assignee(session, body["assigned_to"])
     _validate_call_entity(session, body.get("entity_type", sc.entity_type), body.get("entity_id", sc.entity_id))
@@ -8933,6 +8994,17 @@ def update_scheduled_call(sc_id: int, body: Dict[str, Any], session: Session = D
     _sync_scheduled_call_followup(session, sc)
     session.commit()
     session.refresh(sc)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_scheduled_call(
+            session,
+            sc,
+            enabled=rem_enabled is not False,
+            offset_minutes=int(rem_minutes) if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[ScheduledCalls] reminder update warning: {exc}")
 
     # ── WHATSAPP NOTIFICATION ──
     try:
@@ -8952,6 +9024,13 @@ def delete_scheduled_call(sc_id: int, session: Session = Depends(get_session)):
     if not sc:
         raise HTTPException(status_code=404, detail="Scheduled call not found")
     _sync_scheduled_call_followup(session, sc, deleted=True)
+    try:
+        from modules import call_reminders
+        call_reminders.cancel_source_reminders(
+            session, tenant_id=sc.tenant_id, source_type="scheduled_call", source_id=sc.id
+        )
+    except Exception:
+        pass
     session.delete(sc)
     session.commit()
     return {"ok": True}
@@ -18431,6 +18510,8 @@ class MeetingCreateRequest(BaseModel):
     notes: Optional[str] = None
     meeting_link: Optional[str] = None   # video call address
     timezone: Optional[str] = None       # IANA zone of the wall-clock time in scheduled_at
+    call_reminder: Optional[bool] = True
+    reminder_minutes: Optional[int] = 15
 
 
 class MeetingUpdateRequest(BaseModel):
@@ -18450,6 +18531,8 @@ class MeetingUpdateRequest(BaseModel):
     outcome: Optional[str] = None
     meeting_link: Optional[str] = None
     timezone: Optional[str] = None
+    call_reminder: Optional[bool] = None
+    reminder_minutes: Optional[int] = None
 
 
 def _meeting_to_utc(value: Optional[str], tz_name: Optional[str]) -> Optional[datetime]:
@@ -18631,6 +18714,8 @@ def list_meetings(
 @app.post("/meetings")
 def create_meeting(body: MeetingCreateRequest, session: Session = Depends(get_session)):
     data = body.model_dump()
+    rem_enabled = data.pop("call_reminder", True)
+    rem_minutes = data.pop("reminder_minutes", 15)
     if data.get("timezone"):
         try:
             from zoneinfo import ZoneInfo
@@ -18650,6 +18735,17 @@ def create_meeting(body: MeetingCreateRequest, session: Session = Depends(get_se
     session.add(m)
     session.commit()
     session.refresh(m)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_meeting(
+            session,
+            m,
+            enabled=rem_enabled is not False,
+            offset_minutes=int(rem_minutes) if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[CreateMeeting] reminder sync warning: {exc}")
 
     try:
         dt_str = _meeting_time_label(m, "%b %d, %I:%M %p")
@@ -18996,8 +19092,8 @@ def check_meeting_reminders(session: Session = Depends(get_session)):
                             "Target / Company": target_name or "—",
                             "Starts At": time_str,
                             "Notice Window": label,
-                            "Location / Link": m.location or "—",
-                            "Agenda": m.description or "—"
+                            "Location / Link": m.location or m.meeting_link or "—",
+                            "Agenda": m.description or m.notes or "—"
                         },
                         tenant_id=m.tenant_id,
                         action_url="/meetings",
@@ -19010,7 +19106,21 @@ def check_meeting_reminders(session: Session = Depends(get_session)):
                 reminders_sent += 1
 
     session.commit()
-    return {"ok": True, "reminders_sent": reminders_sent}
+    call_reminder_stats = {"processed": 0, "calls_placed": 0}
+    try:
+        from modules import call_reminders
+        tid = current_tenant_id.get()
+        call_reminder_stats = call_reminders.sweep_due_reminders(
+            engine=session.get_bind(),
+            tenant_id=tid if (tid and tid > 0) else None,
+        )
+    except Exception as exc:
+        print(f"[ReminderNotification] call_reminders sweep warning: {exc}")
+    return {
+        "ok": True,
+        "reminders_sent": reminders_sent + int(call_reminder_stats.get("processed", 0)),
+        "calls_placed": int(call_reminder_stats.get("calls_placed", 0)),
+    }
 
 
 @app.get("/meetings/pending-outcomes")
@@ -19069,6 +19179,8 @@ def get_meeting(meeting_id: int, session: Session = Depends(get_session)):
 def update_meeting(meeting_id: int, body: MeetingUpdateRequest, session: Session = Depends(get_session)):
     m = _get_visible_meeting(session, meeting_id)
     updates = body.model_dump(exclude_unset=True)
+    rem_enabled = updates.pop("call_reminder", None)
+    rem_minutes = updates.pop("reminder_minutes", None)
     if updates.get("timezone"):
         try:
             from zoneinfo import ZoneInfo
@@ -19084,6 +19196,17 @@ def update_meeting(meeting_id: int, body: MeetingUpdateRequest, session: Session
     session.add(m)
     session.commit()
     session.refresh(m)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_meeting(
+            session,
+            m,
+            enabled=rem_enabled is not False,
+            offset_minutes=int(rem_minutes) if rem_minutes is not None else 15,
+            commit=True,
+        )
+    except Exception as exc:
+        print(f"[UpdateMeeting] reminder sync warning: {exc}")
 
     # ── WHATSAPP NOTIFICATION ──
     try:
@@ -19132,6 +19255,13 @@ def update_meeting(meeting_id: int, body: MeetingUpdateRequest, session: Session
 @app.delete("/meetings/{meeting_id}")
 def delete_meeting(meeting_id: int, session: Session = Depends(get_session)):
     m = _get_visible_meeting(session, meeting_id)
+    try:
+        from modules import call_reminders
+        call_reminders.cancel_source_reminders(
+            session, tenant_id=m.tenant_id, source_type="meeting", source_id=m.id
+        )
+    except Exception:
+        pass
     session.delete(m)
     session.commit()
     return {"ok": True}
@@ -19188,6 +19318,13 @@ def complete_meeting(
         m.notes = (existing_notes + "\n\n" + body.notes).strip()
     m.updated_at = _utcnow()
     session.add(m)
+    try:
+        from modules import call_reminders
+        call_reminders.cancel_source_reminders(
+            session, tenant_id=m.tenant_id, source_type="meeting", source_id=m.id
+        )
+    except Exception:
+        pass
 
     target_name = None
     if m.lead_id:
@@ -19228,6 +19365,11 @@ def complete_meeting(
         session.add(new_f)
         session.commit()
         session.refresh(new_f)
+        try:
+            from modules import call_reminders
+            call_reminders.upsert_for_meeting(session, new_f, enabled=True, offset_minutes=15, commit=True)
+        except Exception:
+            pass
         followup_created = _meeting_dict(new_f, session)
 
         # ActivityLog for follow-up
@@ -19290,6 +19432,11 @@ def reschedule_meeting(
     m.notes = ((m.notes or "") + "\n" + reason_note).strip()
     m.updated_at = _utcnow()
     session.add(m)
+    try:
+        from modules import call_reminders
+        call_reminders.upsert_for_meeting(session, m, enabled=True, offset_minutes=15)
+    except Exception:
+        pass
 
     session.add(ActivityLog(
         tenant_id=m.tenant_id or current_tenant_id.get(),
@@ -19318,6 +19465,13 @@ def cancel_meeting(
     m.outcome = f"Cancelled: {body.reason}"
     m.updated_at = _utcnow()
     session.add(m)
+    try:
+        from modules import call_reminders
+        call_reminders.cancel_source_reminders(
+            session, tenant_id=m.tenant_id, source_type="meeting", source_id=m.id
+        )
+    except Exception:
+        pass
 
     session.add(ActivityLog(
         tenant_id=m.tenant_id or current_tenant_id.get(),
@@ -21304,7 +21458,7 @@ def get_work_queue(
         deals_q = session.query(Deal).filter(
             Deal.created_at >= start_dt, Deal.created_at <= end_dt)
         if not is_admin:
-            deals_q = deals_q.filter(Deal.owner_id == user_id)
+            deals_q = deals_q.filter(Deal.assigned_to == user_id)
         deals = deals_q.all()
 
         # 7. Tickets (developer/intern ownership, split by selected date)

@@ -1229,6 +1229,7 @@
     "invoices": "Facturas"
   },
   "calls": {
+    "select_team_member": "Seleccionar miembro del equipo...",
     "title": "Llamadas",
     "logged_suffix": "registradas",
     "scheduled_suffix": "programadas",
