@@ -20,6 +20,11 @@ class CallingFlowTests(unittest.TestCase):
     def setUp(self):
         S.reset_db()
         S.use_engine(self)
+        # Inserting a Lead triggers the auto-call listener, which spawns a worker thread that would race
+        # with this test on the shared in-memory DB; these tests exercise the logic directly instead.
+        patcher = mock.patch("modules.auto_calling._enqueue")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.s = Session(S.ENGINE)
         self.addCleanup(self.s.close)
         self.tenant = db.Tenant(name="acme")
