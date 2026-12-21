@@ -41,7 +41,7 @@ class CallingFlowTests(unittest.TestCase):
 
     def _meeting(self, minutes_ahead):
         m = db.Meeting(title="Intro", tenant_id=self.tid, lead_id=self.lead.id, host_id=self.user.id,
-                       scheduled_at=(_now() + timedelta(minutes=minutes_ahead)).replace(tzinfo=None))
+                       scheduled_at=(_now() + timedelta(minutes=minutes_ahead)))
         self.s.add(m)
         self.s.commit()
         self.s.refresh(m)
@@ -49,7 +49,7 @@ class CallingFlowTests(unittest.TestCase):
 
     def _call(self, status, age_minutes, lead_id=None):
         c = db.AICall(tenant_id=self.tid, lead_id=lead_id, to_number=PHONE, status=status,
-                      created_at=(_now() - timedelta(minutes=age_minutes)).replace(tzinfo=None))
+                      created_at=(_now() - timedelta(minutes=age_minutes)))
         self.s.add(c)
         self.s.commit()
 
@@ -88,7 +88,7 @@ class CallingFlowTests(unittest.TestCase):
     def test_b2c_demo_gets_reminder_15_min_before(self):
         from addons.institute.models import LeadDemoSession
         demo = LeadDemoSession(tenant_id=self.tid, lead_id=self.lead.id,
-                               scheduled_at=(_now() + timedelta(minutes=90)).replace(tzinfo=None))
+                               scheduled_at=(_now() + timedelta(minutes=90)))
         self.s.add(demo)
         self.s.commit()
         rem = call_reminders.upsert_for_institute_session(

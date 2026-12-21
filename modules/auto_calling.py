@@ -185,7 +185,7 @@ def _already_called(session: SASession, tenant_id: int, lead_id: int, number: st
     recent = session.exec(
         select(AICall.to_number, AICall.status, AICall.created_at).where(
             AICall.tenant_id == tenant_id,
-            AICall.created_at >= recent_cutoff.replace(tzinfo=None),
+            AICall.created_at >= recent_cutoff,
         )
     ).all()
     for value, status, created in recent:
