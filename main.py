@@ -816,6 +816,11 @@ def on_startup():
     patch_openai()
     if engine.url.get_backend_name() == "postgresql" and os.getenv("RUN_STARTUP_MIGRATIONS") != "1" and is_postgres_schema_current(engine):
         sales_assist.ensure_postgres_schema(engine, rls_enabled=os.getenv("RLS_MODE", "off").lower() == "enforce")
+        try:
+            from modules import scheduled_calling
+            scheduled_calling.start_scheduler()
+        except Exception as _sched_exc:
+            print(f"[startup] scheduled_calling scheduler error: {_sched_exc}")
         print(f"[startup] database: {engine.url.get_backend_name()} host={engine.url.host or 'local file'} name={engine.url.database} (schema migrations already applied)")
         return
     try:
@@ -970,6 +975,11 @@ def on_startup():
             print(f"[startup] RLS_MODE=enforce could not start, ORM scoping only: {type(e).__name__}: {e}")
 
     print("[startup] automatic inbox sync, reply checks, follow-up reminders, and database keepalive are disabled.")
+    try:
+        from modules import scheduled_calling
+        scheduled_calling.start_scheduler()
+    except Exception as _sched_exc:
+        print(f"[startup] scheduled_calling scheduler error: {_sched_exc}")
 
     # Tenant ID Migrations (Dynamic reflection to catch all models)
     from sqlmodel import SQLModel
@@ -8746,6 +8756,7 @@ class ScheduledCallCreateRequest(BaseModel):
     entity_id: Optional[int] = None
     entity_name: Optional[str] = None
     entity_email: Optional[str] = None
+    phone_number: Optional[str] = None
     pitch: Optional[str] = None
     notes: Optional[str] = None
     assigned_to: Optional[str] = None
@@ -8753,6 +8764,13 @@ class ScheduledCallCreateRequest(BaseModel):
 
 def _sched_dict(s: ScheduledCall, session: Session = None) -> dict:
     assigned = session.get(User, int(s.assigned_to)) if session and s.assigned_to and s.assigned_to.isdigit() else None
+    ai_status = s.ai_call_status
+    if session and s.ai_call_id and ai_status in ("pending", "dialed"):
+        try:
+            from modules import scheduled_calling
+            ai_status = scheduled_calling.sync_ai_call_status(session, s)
+        except Exception:
+            pass
     return {
         "id": s.id,
         "title": s.title,
@@ -8761,11 +8779,17 @@ def _sched_dict(s: ScheduledCall, session: Session = None) -> dict:
         "entity_id": s.entity_id,
         "entity_name": s.entity_name,
         "entity_email": s.entity_email,
+        "phone_number": s.phone_number,
         "pitch": s.pitch,
         "notes": s.notes,
         "assigned_to": s.assigned_to,
         "assigned_to_name": (assigned.name or assigned.email) if assigned else s.assigned_to,
         "status": s.status,
+        "ai_call_id": s.ai_call_id,
+        "ai_call_status": ai_status,
+        "ai_call_error": s.ai_call_error,
+        "ai_call_initiated_at": s.ai_call_initiated_at.isoformat() if s.ai_call_initiated_at else None,
+        "ai_call_completed_at": s.ai_call_completed_at.isoformat() if s.ai_call_completed_at else None,
         "created_at": s.created_at.isoformat(),
     }
 
@@ -8856,6 +8880,10 @@ def create_scheduled_call(body: ScheduledCallCreateRequest, session: Session = D
         from modules import followups_core as fcore
         dt = fcore.parse_due_datetime(body.scheduled_at, tenant_id=current_tenant_id.get())
 
+    from modules import scheduled_calling
+    phone_number = (body.phone_number or "").strip() or scheduled_calling.resolve_entity_phone(
+        session, body.entity_type, body.entity_id
+    )
     sc = ScheduledCall(
         title=body.title,
         scheduled_at=dt,
@@ -8863,9 +8891,11 @@ def create_scheduled_call(body: ScheduledCallCreateRequest, session: Session = D
         entity_id=body.entity_id,
         entity_name=body.entity_name,
         entity_email=body.entity_email,
+        phone_number=phone_number,
         pitch=body.pitch,
         notes=body.notes,
         assigned_to=body.assigned_to,
+        ai_call_status="scheduled",
         tenant_id=current_tenant_id.get(),
     )
     session.add(sc)
@@ -8874,6 +8904,11 @@ def create_scheduled_call(body: ScheduledCallCreateRequest, session: Session = D
     _sync_scheduled_call_followup(session, sc)
     session.commit()
     session.refresh(sc)
+
+    # Trigger immediately if no future time was specified; otherwise the background scheduler picks it up when due.
+    due_at = scheduled_calling._as_utc(sc.scheduled_at)
+    if due_at is None or due_at <= datetime.now(timezone.utc):
+        scheduled_calling.enqueue_immediate(sc.id, sc.tenant_id)
 
     # Send email notification if entity_email provided
     if body.entity_email:
@@ -8912,7 +8947,7 @@ def update_scheduled_call(sc_id: int, body: Dict[str, Any], session: Session = D
     if not sc:
         raise HTTPException(status_code=404, detail="Scheduled call not found")
     allowed = {"title", "scheduled_at", "entity_type", "entity_id", "entity_name",
-               "entity_email", "pitch", "notes", "assigned_to"}
+               "entity_email", "phone_number", "pitch", "notes", "assigned_to", "status"}
     if set(body) - allowed:
         raise HTTPException(status_code=422, detail="Unsupported scheduled call fields")
     if "assigned_to" in body:
@@ -8927,12 +8962,23 @@ def update_scheduled_call(sc_id: int, body: Dict[str, Any], session: Session = D
             except (ValueError, TypeError):
                 raise HTTPException(status_code=422, detail="Invalid scheduled date")
         setattr(sc, k, v)
+    if sc.status in ("Completed", "Cancelled") and sc.ai_call_status in (None, "scheduled"):
+        sc.ai_call_status = "cancelled"
+    elif sc.status == "Scheduled" and ("scheduled_at" in body or "phone_number" in body) and sc.ai_call_status in ("failed", "cancelled"):
+        sc.ai_call_status = "scheduled"
+        sc.ai_call_error = None
     session.add(sc)
     session.commit()
     session.refresh(sc)
     _sync_scheduled_call_followup(session, sc)
     session.commit()
     session.refresh(sc)
+
+    from modules import scheduled_calling
+    if sc.status == "Scheduled" and sc.ai_call_status == "scheduled":
+        due_at = scheduled_calling._as_utc(sc.scheduled_at)
+        if due_at is None or due_at <= datetime.now(timezone.utc):
+            scheduled_calling.enqueue_immediate(sc.id, sc.tenant_id)
 
     # ── WHATSAPP NOTIFICATION ──
     try:
@@ -8944,6 +8990,16 @@ def update_scheduled_call(sc_id: int, body: Dict[str, Any], session: Session = D
         print("WhatsApp Error:", e)
 
     return {"scheduled_call": _sched_dict(sc)}
+
+
+@app.post("/scheduled-calls/{sc_id}/call-now")
+def trigger_scheduled_call_now(sc_id: int, session: Session = Depends(get_session)):
+    sc = session.get(ScheduledCall, sc_id)
+    if not sc:
+        raise HTTPException(status_code=404, detail="Scheduled call not found")
+    from modules import scheduled_calling
+    scheduled_calling.enqueue_immediate(sc.id, sc.tenant_id, force=True)
+    return {"ok": True, "scheduled_call": _sched_dict(sc, session)}
 
 
 @app.delete("/scheduled-calls/{sc_id}")

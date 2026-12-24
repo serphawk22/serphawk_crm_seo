@@ -4,13 +4,14 @@ import LocalizedText from "@/components/LocalizedText";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Loader2, Settings, Shield, User, Check, KeyRound, Bell, Layers } from "lucide-react";
+import { Building2, Loader2, Settings, Shield, User, Check, KeyRound, Bell, Layers, PhoneCall } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 import { useRole } from "@/context/RoleContext";
 import { useTenantConfig } from "@/context/TenantConfigContext";
 import CompanySettingsPanel from "@/app/admin/branding/CompanySettingsPanel";
 import NotificationEmailRecipientsTab from "./components/NotificationEmailRecipientsTab";
 import LeadSpacesSettingsTab from "./components/LeadSpacesSettingsTab";
+import CallSettingsTab from "./components/CallSettingsTab";
 import PhoneInput from "@/components/PhoneInput";
 import { isPlausiblePhone } from "@/lib/phone";
 
@@ -78,6 +79,7 @@ function SettingsContent() {
     ...(role === "Admin" || role === "SuperAdmin" ? [
       { key: "lead-spaces", label: "Lead Spaces & Pipelines", Icon: Layers },
       ...(role === "Admin" ? [{ key: "company", label: "Company Settings", Icon: Building2 }] : []),
+      { key: "calls", label: "Call Settings", Icon: PhoneCall },
       { key: "notifications", label: "Email Notifications", Icon: Bell },
     ] : [])
   ];
@@ -136,6 +138,8 @@ function SettingsContent() {
         <LeadSpacesSettingsTab />
       ) : active === "company" && role === "Admin" ? (
         <CompanySettingsPanel embedded />
+      ) : active === "calls" && (role === "Admin" || role === "SuperAdmin") ? (
+        <CallSettingsTab />
       ) : active === "notifications" && (role === "Admin" || role === "SuperAdmin") ? (
         <NotificationEmailRecipientsTab />
       ) : loading ? (

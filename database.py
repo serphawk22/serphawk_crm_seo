@@ -789,6 +789,12 @@ class ScheduledCall(SQLModel, table=True):
     notes: Optional[str] = Field(default=None, sa_column=Column(Text))
     assigned_to: Optional[str] = Field(default=None, max_length=255)
     status: str = Field(default="Scheduled", max_length=50)  # Scheduled, Completed, Cancelled
+    phone_number: Optional[str] = Field(default=None, max_length=64)
+    ai_call_id: Optional[int] = Field(default=None)
+    ai_call_status: Optional[str] = Field(default=None, max_length=50)  # scheduled, pending, dialed, completed, failed, no-answer, cancelled
+    ai_call_error: Optional[str] = Field(default=None, sa_column=Column(Text))
+    ai_call_initiated_at: Optional[datetime] = Field(default=None)
+    ai_call_completed_at: Optional[datetime] = Field(default=None)
     created_at: datetime = Field(default_factory=_utcnow)
 
 
@@ -2043,6 +2049,12 @@ def create_db_and_tables():
         "ALTER TABLE client_profiles ADD COLUMN \"sitemap_url\" VARCHAR(500)",
         "ALTER TABLE client_profiles ADD COLUMN \"cms_type\" VARCHAR(100)",
         "ALTER TABLE email_logs ADD COLUMN \"subject\" VARCHAR(500)",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"phone_number\" VARCHAR(64)",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"ai_call_id\" INTEGER",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"ai_call_status\" VARCHAR(50)",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"ai_call_error\" TEXT",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"ai_call_initiated_at\" TIMESTAMP",
+        "ALTER TABLE scheduled_calls ADD COLUMN \"ai_call_completed_at\" TIMESTAMP",
         "ALTER TABLE email_logs ADD COLUMN \"content\" TEXT",
         "ALTER TABLE analytics_data ADD COLUMN \"google_ads_spend\" FLOAT DEFAULT 0.0",
         "ALTER TABLE analytics_data ADD COLUMN \"meta_ads_spend\" FLOAT DEFAULT 0.0",

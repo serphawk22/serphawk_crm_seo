@@ -164,6 +164,8 @@ def apply_preset(session: Session, tenant_id: int, name: str, settings_override:
             return "dashboard_b2c" in preset["features"]
         if key.startswith("dashboard_"):
             return "dashboard" in preset["features"]
+        if key == "ai_calling":
+            return "calls" in preset["features"]
         # New automation is opt-in even on the voice preset; an admin turns it on per client.
         if key in ("auto_call_new_leads", "ai_student_counsellor", "ai_call_report_share"):
             return False

@@ -298,6 +298,9 @@ def _run(lead_id: int, meta: Dict[str, Any]) -> None:
             if not flags.get(PARENT_FEATURE_KEY):
                 _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: '{PARENT_FEATURE_KEY}' module is disabled")
                 return
+            if not flags.get("ai_calling", True):
+                _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: 'ai_calling' is disabled by SuperAdmin")
+                return
             if not flags.get(FEATURE_KEY):
                 _emit(
                     f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: '{FEATURE_KEY}' is disabled "
@@ -315,7 +318,21 @@ def _run(lead_id: int, meta: Dict[str, Any]) -> None:
             if lead.auto_call_status is not None:
                 _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: already has auto_call_status={lead.auto_call_status!r}")
                 return
-            if meta.get("bulk") and not tenant_settings.get_settings(tenant_id).get("auto_call_bulk_imports"):
+            t_settings = tenant_settings.get_settings(tenant_id)
+            if t_settings.get("auto_call_on_lead_added") is False:
+                _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: auto_call_on_lead_added is off")
+                _set_status(lead_id, tenant_id, status="skipped", reason="Auto-call on new lead is disabled in Call Settings", attempts=0)
+                return
+            allowed_stages = t_settings.get("auto_call_lead_stages") or []
+            if isinstance(allowed_stages, list) and len(allowed_stages) > 0:
+                lead_stage = (lead.status or "").strip().lower()
+                normalized_allowed = {str(s).strip().lower() for s in allowed_stages if str(s).strip()}
+                if normalized_allowed and lead_stage not in normalized_allowed:
+                    _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: stage {lead.status!r} not in auto_call_lead_stages={allowed_stages}")
+                    _set_status(lead_id, tenant_id, status="skipped",
+                                reason=f"Lead stage '{lead.status}' not configured for auto-call", attempts=0)
+                    return
+            if meta.get("bulk") and not t_settings.get("auto_call_bulk_imports"):
                 _emit(f"[auto_call] skipped lead={lead_id} tenant={tenant_id}: bulk import (auto_call_bulk_imports is off)")
                 _set_status(lead_id, tenant_id, status="skipped", reason="Bulk import", attempts=0)
                 return

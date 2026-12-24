@@ -73,6 +73,13 @@ _FEATURES: List[Feature] = [
        path_prefixes=("/calls", "/scheduled-calls", "/voice-agent", "/calling-agent-logs"),
        path_regexes=(r"^/(clients|leads|contacts)/\d+/simulate-call$",),
        public_prefixes=("/voice-agent/twilio/",)),
+    # Master SuperAdmin switch for AI calling (voice agent). Default on for existing clients so
+    # nothing breaks until a SuperAdmin explicitly disables it per client.
+    _f("ai_calling", "AI Calling (Voice Agent)", "Work",
+       "Allow automated and manual AI voice agent calls for this client. Only applies when Calls is on.",
+       default_on=True, parent_key="calls",
+       path_prefixes=("/voice-agent",),
+       public_prefixes=("/voice-agent/twilio/",)),
     # Sub-option of Calls: off for every existing client until an admin turns it on, and never
     # effective while the parent Calls module is off (enforced in _resolve and at trigger time).
     _f("auto_call_new_leads", "Automatic calling on new leads", "Work",
