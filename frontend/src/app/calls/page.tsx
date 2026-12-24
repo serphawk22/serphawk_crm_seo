@@ -57,13 +57,16 @@ interface ScheduledCall {
   entity_id: number | null;
   entity_name: string | null;
   entity_email: string | null;
+  phone_number?: string | null;
   pitch: string | null;
   notes: string | null;
   assigned_to: string | null;
   assigned_to_name?: string | null;
   status: string;
   created_at: string;
+  ai_call_id?: number | null;
   ai_call_status: string | null;
+  ai_call_error?: string | null;
   ai_call_initiated_at: string | null;
   ai_call_completed_at: string | null;
 }
@@ -137,10 +140,13 @@ function AiCallStatusBadge({ status }: { status: string | null }) {
   const { t } = useLanguage();
   if (!status) return null;
   const map: Record<string, { label: string; cls: string }> = {
+    scheduled:   { label: "AI Scheduled",              cls: "bg-indigo-100 text-indigo-700" },
     pending:     { label: t("calls.status_calling"),   cls: "bg-violet-100 text-violet-700 animate-pulse" },
+    dialed:      { label: t("calls.status_calling"),   cls: "bg-violet-100 text-violet-700 animate-pulse" },
     completed:   { label: t("calls.status_done"),      cls: "bg-emerald-100 text-emerald-700" },
     failed:      { label: t("calls.status_failed"),    cls: "bg-red-100 text-red-700" },
     "no-answer": { label: t("calls.status_no_answer"), cls: "bg-amber-100 text-amber-700" },
+    cancelled:   { label: "AI Cancelled",              cls: "bg-slate-100 text-slate-500" },
   };
   const cfg = map[status] || { label: status, cls: "bg-slate-100 text-slate-600" };
   return <span className={cn("text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider", cfg.cls)}>{cfg.label}</span>;
@@ -416,7 +422,7 @@ export default function CallsPage() {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [logForm, setLogForm] = useState({ phone_number: "", duration_seconds: "", description: "", work_done: "", assigned_to: "", followup_needed: false, followup_date: "" });
-  const [schedForm, setSchedForm] = useState({ title: "", scheduled_at: "", entity_type: "client", entity_id: "", notes: "", assigned_to: "" });
+  const [schedForm, setSchedForm] = useState({ title: "", scheduled_at: "", entity_type: "client", entity_id: "", phone_number: "", notes: "", assigned_to: "" });
   const [submitting, setSubmitting] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generatedPitch, setGeneratedPitch] = useState("");
@@ -654,6 +660,7 @@ export default function CallsPage() {
     try {
       const entityName = getEntityName(schedForm.entity_type, schedForm.entity_id);
       const entityEmail = getEntityEmail(schedForm.entity_type, schedForm.entity_id);
+      const entityPhone = schedForm.phone_number.trim() || getEntityPhone(schedForm.entity_type, schedForm.entity_id);
       const res = await fetch(`${API_BASE_URL}/scheduled-calls`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
@@ -664,6 +671,7 @@ export default function CallsPage() {
           entity_id: schedForm.entity_id ? parseInt(schedForm.entity_id) : null,
           entity_name: entityName,
           entity_email: entityEmail,
+          phone_number: entityPhone || null,
           notes: schedForm.notes || null,
           assigned_to: schedForm.assigned_to || null,
         }),
@@ -680,12 +688,36 @@ export default function CallsPage() {
         addToast(data?.detail || data?.message || t("calls.failed_schedule_toast") || "Failed to schedule call.", "error");
         return;
       }
-      setSchedForm({ title: "", scheduled_at: "", entity_type: "client", entity_id: "", notes: "", assigned_to: "" });
+      setSchedForm({ title: "", scheduled_at: "", entity_type: "client", entity_id: "", phone_number: "", notes: "", assigned_to: "" });
       setShowScheduleModal(false);
       setActiveTab("scheduled");
       fetchAll();
-      addToast(t("calls.scheduled_toast") || "Call scheduled — email sent to client.", "success");
+      addToast(
+        schedForm.scheduled_at
+          ? "Call scheduled — AI call will dial automatically at the scheduled time."
+          : "Call scheduled — AI call is starting now.",
+        "success"
+      );
     } finally { setSubmitting(false); }
+  };
+
+  const handleCallScheduledNow = async (id: number) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/scheduled-calls/${id}/call-now`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        let data: any = null;
+        try { data = await res.json(); } catch {}
+        addToast(data?.detail || "Failed to start AI call.", "error");
+        return;
+      }
+      addToast("AI call triggered — dialing now.", "success");
+      fetchAll();
+    } catch {
+      addToast("Failed to start AI call.", "error");
+    }
   };
 
   const handleDeleteScheduled = async (id: number) => {
@@ -984,12 +1016,19 @@ export default function CallsPage() {
                         </div>
                         <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 flex-wrap">
                           {sc.entity_name && <span className="font-semibold text-slate-700 dark:text-zinc-200">{sc.entity_name} ({sc.entity_type})</span>}
+                          {sc.phone_number && <span className="font-mono text-slate-600 dark:text-zinc-300">{sc.phone_number}</span>}
                           {sc.scheduled_at && <span suppressHydrationWarning>{new Date(sc.scheduled_at).toLocaleString()}</span>}
                           {sc.entity_email && <span className="truncate max-w-[150px]">{sc.entity_email}</span>}
                           {sc.assigned_to && <span className="text-slate-400">→ {sc.assigned_to_name || sc.assigned_to}</span>}
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {sc.status !== "Completed" && sc.ai_call_status !== "pending" && sc.ai_call_status !== "dialed" && (
+                          <button onClick={() => handleCallScheduledNow(sc.id)} title="Call Now via AI"
+                            className="p-1.5 hover:bg-violet-50 dark:hover:bg-violet-900/20 rounded-lg transition-colors text-slate-400 hover:text-violet-600">
+                            <PhoneCall className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {sc.status !== "Completed" && (
                           <button onClick={() => handleMarkCompleted(sc.id)} title={t("calls.mark_completed")}
                             className="p-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition-colors text-slate-400 hover:text-emerald-600">
@@ -1024,6 +1063,12 @@ export default function CallsPage() {
                               <div className="bg-slate-50 dark:bg-zinc-800/50 rounded-2xl p-4">
                                  <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">{t("calls.notes")}</p>
                                 <p className="text-sm text-slate-700 dark:text-zinc-300">{sc.notes}</p>
+                              </div>
+                            )}
+                            {sc.ai_call_error && (
+                              <div className="bg-rose-50 dark:bg-rose-950/20 rounded-2xl p-4 border border-rose-100 dark:border-rose-900/40">
+                                <p className="text-xs font-black text-rose-600 uppercase tracking-widest mb-1">AI Call Error</p>
+                                <p className="text-sm text-rose-700 dark:text-rose-300">{sc.ai_call_error}</p>
                               </div>
                             )}
                           </div>
@@ -1346,7 +1391,7 @@ export default function CallsPage() {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">{t("calls.type")}</label>
-                      <select value={schedForm.entity_type} onChange={(e) => setSchedForm({ ...schedForm, entity_type: e.target.value, entity_id: "" })}
+                      <select value={schedForm.entity_type} onChange={(e) => setSchedForm({ ...schedForm, entity_type: e.target.value, entity_id: "", phone_number: "" })}
                         className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl font-bold text-slate-700 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-indigo-400/30">
                         <option value="client"><LocalizedText text={"Client"} /></option>
                         <option value="lead"><LocalizedText text={"Lead"} /></option>
@@ -1355,7 +1400,11 @@ export default function CallsPage() {
                     </div>
                     <div>
                       <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">{t("calls.select_entity").replace("{entity}", schedForm.entity_type)}</label>
-                      <select value={schedForm.entity_id} onChange={(e) => setSchedForm({ ...schedForm, entity_id: e.target.value })}
+                      <select value={schedForm.entity_id} onChange={(e) => {
+                        const nextId = e.target.value;
+                        const autoPhone = nextId ? (getEntityPhone(schedForm.entity_type, nextId) || "") : "";
+                        setSchedForm({ ...schedForm, entity_id: nextId, phone_number: autoPhone });
+                      }}
                         className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl font-bold text-slate-700 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-indigo-400/30">
                         <option value="">{t("calls.select_placeholder")}</option>
                         {schedForm.entity_type === "client" && clients.map((c) => <option key={c.id} value={c.id}>{c.companyName || c.projectName || c.email}</option>)}
@@ -1363,6 +1412,12 @@ export default function CallsPage() {
                         {schedForm.entity_type === "contact" && contacts.map((c) => <option key={c.id} value={c.id}>{c.first_name} {c.last_name || ""}</option>)}
                       </select>
                     </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">Phone Number (for AI Call)</label>
+                    <input type="tel" placeholder="+1 555 000 0000" value={schedForm.phone_number}
+                      onChange={(e) => setSchedForm({ ...schedForm, phone_number: e.target.value })}
+                      className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl font-bold text-slate-700 dark:text-zinc-200 outline-none focus:ring-2 focus:ring-indigo-400/30" />
                   </div>
                   {schedForm.entity_id && (() => {
                     const em = getEntityEmail(schedForm.entity_type, schedForm.entity_id);
@@ -1388,6 +1443,12 @@ export default function CallsPage() {
                       <option value="">{t("calls.select_team_member")}</option>
                       {teamUsers.map((u) => <option key={u.id} value={String(u.id)}>{u.name}</option>)}
                     </select>
+                  </div>
+                  <div className="flex items-start gap-3 p-4 bg-violet-50 dark:bg-violet-950/20 rounded-2xl border border-violet-100 dark:border-violet-900/30">
+                    <PhoneCall className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
+                    <p className="text-xs text-violet-700 dark:text-violet-300 font-medium">
+                      This call will be placed automatically through the AI Voice Agent at the scheduled time (or immediately if no future time is set).
+                    </p>
                   </div>
                   <div className="flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-950/20 rounded-2xl border border-amber-100 dark:border-amber-900/30">
                     <Bell className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />

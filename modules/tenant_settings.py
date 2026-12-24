@@ -124,6 +124,16 @@ def _bool(v):
     raise ValueError("must be true or false")
 
 
+def _int_range(min_val=1, max_val=1440):
+    def check(v):
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int) or v < min_val or v > max_val:
+            raise ValueError(f"must be an integer between {min_val} and {max_val}")
+        return v
+    return check
+
+
 def _voice(v):
     v = _str(50)(v)
     if v is not None and v not in VOICE_IDS:
@@ -285,6 +295,12 @@ SCHEMA: Dict[str, tuple] = {
     "voice_agent_voice": (_voice, None),
     "voice_agent_accent": (_accent, None),
     "auto_call_bulk_imports": (_bool, None),
+    "auto_call_on_lead_added": (_bool, None),
+    "auto_call_lead_stages": (_str_list(30, 60), None),
+    "reminder_call_before_webinar": (_bool, None),
+    "reminder_call_webinar_minutes": (_int_range(5, 1440), None),
+    "reminder_call_before_meeting": (_bool, None),
+    "reminder_call_meeting_minutes": (_int_range(5, 1440), None),
     # Used when the AI is unavailable. Placeholders: {salutation} {company} {owner} {brand} {services}
     "outreach_fallback_subject": (_str(200), None),
     "outreach_fallback_en": (_str(4000), None),
@@ -311,7 +327,10 @@ SCHEMA: Dict[str, tuple] = {
 PUBLIC_KEYS = ("brand_name", "brand_tagline", "brand_logo_url", "primary_color", "website_url", "default_currency", "locale",
                "timezone", "default_dial_code", "home_dashboard", "lead_statuses", "deal_stages", "client_statuses",
                "voice_agent_name", "voice_agent_offer", "voice_agent_tone", "voice_agent_voice", "voice_agent_accent",
-               "auto_call_bulk_imports", "storefront_enabled", "storefront_whatsapp", "storefront_instagram",
+               "auto_call_bulk_imports", "auto_call_on_lead_added", "auto_call_lead_stages",
+               "reminder_call_before_webinar", "reminder_call_webinar_minutes",
+               "reminder_call_before_meeting", "reminder_call_meeting_minutes",
+               "storefront_enabled", "storefront_whatsapp", "storefront_instagram",
                "storefront_title", "storefront_tagline", "storefront_show_out_of_stock")
 
 
