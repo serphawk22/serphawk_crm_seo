@@ -584,6 +584,7 @@ function ContactsPageContent() {
         params.set("tag", filters.tag.trim());
       }
       if (filters.sort) params.set("sort_by", filters.sort);
+      params.set("include_tags", "false");
 
       const res = await fetch(`${API_BASE_URL}/contacts?${params.toString()}`, {
         headers: getAuthHeaders(),

@@ -1594,16 +1594,16 @@ class Contact(SQLModel, table=True):
     linkedin_url: Optional[str] = Field(default=None, max_length=500)
     twitter_url: Optional[str] = Field(default=None, max_length=500)
     
-    lead_id: Optional[int] = Field(default=None, foreign_key="leads.id")
+    lead_id: Optional[int] = Field(default=None, foreign_key="leads.id", index=True)
     account_id: Optional[int] = Field(default=None, foreign_key="accounts.id")
-    client_id: Optional[int] = Field(default=None, foreign_key="client_profiles.id")
+    client_id: Optional[int] = Field(default=None, foreign_key="client_profiles.id", index=True)
     
     notes: Optional[str] = Field(default=None, sa_column=Column(Text))
     tags: Optional[List[str]] = Field(default_factory=list, sa_column=Column(JSON))
     custom_fields: Optional[dict] = Field(default_factory=dict, sa_column=Column(JSON))
-    owner_id: Optional[int] = Field(default=None, foreign_key="users.id")
-    parent_contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
-    created_at: datetime = Field(default_factory=_utcnow)
+    owner_id: Optional[int] = Field(default=None, foreign_key="users.id", index=True)
+    parent_contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id", index=True)
+    created_at: datetime = Field(default_factory=_utcnow, index=True)
 
     lead: Optional[Lead] = Relationship(back_populates="contacts")
     account: Optional[Account] = Relationship(back_populates="contacts")
@@ -1632,7 +1632,7 @@ class Meeting(SQLModel, table=True):
     host_id: Optional[int] = Field(default=None, foreign_key="users.id")
     lead_id: Optional[int] = Field(default=None, foreign_key="leads.id")
     client_id: Optional[int] = Field(default=None, foreign_key="client_profiles.id")
-    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
+    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id", index=True)
     attendees: Optional[List[str]] = Field(default_factory=list, sa_column=Column(JSON))
     notes: Optional[str] = Field(default=None, sa_column=Column(Text))
     outcome: Optional[str] = Field(default=None, sa_column=Column(Text))
@@ -1689,7 +1689,7 @@ class CRMQuote(SQLModel, table=True):
     title: str = Field(max_length=500)
     lead_id: Optional[int] = Field(default=None, foreign_key="leads.id")
     client_id: Optional[int] = Field(default=None, foreign_key="client_profiles.id")
-    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
+    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id", index=True)
     status: str = Field(default="Draft", max_length=50)  # Draft, Sent, Accepted, Rejected, Expired
     subtotal: float = Field(default=0.0)
     tax_total: float = Field(default=0.0)
@@ -1780,7 +1780,7 @@ class Case(SQLModel, table=True):
     url: Optional[str] = Field(default=None, max_length=1000)  # Related URL
     lead_id: Optional[int] = Field(default=None, foreign_key="leads.id")
     client_id: Optional[int] = Field(default=None, foreign_key="client_profiles.id")
-    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id")
+    contact_id: Optional[int] = Field(default=None, foreign_key="contacts.id", index=True)
     assigned_to: Optional[int] = Field(default=None, foreign_key="users.id")
     resolution: Optional[str] = Field(default=None, sa_column=Column(Text))
     resolved_at: Optional[datetime] = Field(default=None)
@@ -2241,6 +2241,12 @@ def create_db_and_tables():
         "CREATE INDEX IF NOT EXISTS ix_tasks_meeting_id ON tasks (meeting_id)",
         "CREATE INDEX IF NOT EXISTS ix_tasks_action_item_id ON tasks (action_item_id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_tenant_action_item ON tasks (tenant_id, action_item_id) WHERE action_item_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS ix_contacts_tenant_parent_created_id ON contacts (tenant_id, parent_contact_id, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_contacts_tenant_owner ON contacts (tenant_id, owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_contacts_parent_contact_id ON contacts (parent_contact_id)",
+        "CREATE INDEX IF NOT EXISTS ix_contacts_lead_id ON contacts (lead_id)",
+        "CREATE INDEX IF NOT EXISTS ix_contacts_client_id ON contacts (client_id)",
+        "CREATE INDEX IF NOT EXISTS ix_meetings_tenant_contact_id ON meetings (tenant_id, contact_id)",
     ]
     
     import re as _re

@@ -17770,6 +17770,7 @@ def get_contacts(
     tags_filter: Optional[str] = Query(None),        # "with" / "without"
     tag: Optional[str] = Query(None),                # specific tag string
     sort_by: Optional[str] = Query("latest"),        # "latest" / "oldest" / "name_asc" / "name_desc" / "more_tags" / "less_tags"
+    include_tags: bool = Query(True),
     session: Session = Depends(get_session)
 ):
     from sqlalchemy import and_, or_, case, Text, String
@@ -17891,6 +17892,15 @@ def get_contacts(
     elif tags_filter == "without":
         query = query.where(or_(Contact.tags == None, func.cast(Contact.tags, Text) == '[]', func.cast(Contact.tags, Text) == ''))
 
+    # Count total matching rows for pagination BEFORE applying ORDER BY (avoids sorting the whole table twice)
+    try:
+        count_query = query.with_only_columns(func.count(Contact.id)).order_by(None)
+        total_matching = session.exec(count_query).one()
+    except Exception as e:
+        session.rollback()
+        print(f"[get_contacts] count query failed: {e}")
+        total_matching = 0
+
     # 7. Sorting
     if sort_by == "oldest":
         query = query.order_by(Contact.created_at.asc(), Contact.id.asc())
@@ -17904,13 +17914,6 @@ def get_contacts(
         query = query.order_by(func.length(func.cast(Contact.tags, Text)).asc(), Contact.created_at.desc())
     else:  # "latest" (default)
         query = query.order_by(Contact.created_at.desc(), Contact.id.desc())
-
-    # Count total matching rows for pagination
-    try:
-        count_query = select(func.count()).select_from(query.subquery())
-        total_matching = session.exec(count_query).one()
-    except Exception:
-        total_matching = 0
 
     # Default to 20 per page for normal contact list unless flat=True or custom limit passed
     effective_limit = limit
@@ -17952,22 +17955,30 @@ def get_contacts(
         stats = cache_entry[1]
     else:
         try:
-            meeting_subq = select(Meeting.contact_id).where(Meeting.contact_id != None)
+            meeting_subq = (
+                select(Meeting.contact_id.label("contact_id"))
+                .where(Meeting.contact_id != None)
+            )
             if tid:
                 meeting_subq = meeting_subq.where(Meeting.tenant_id == tid)
+            meeting_subq = meeting_subq.distinct().subquery()
 
-            stmt = select(
-                func.count(Contact.id).label("total"),
-                func.count(case((Contact.parent_contact_id == None, 1))).label("root"),
-                func.count(case((and_(Contact.email != None, Contact.email != ''), 1))).label("with_email"),
-                func.count(case((or_(
-                    and_(Contact.mobile_number != None, Contact.mobile_number != ''),
-                    and_(Contact.alternate_number != None, Contact.alternate_number != '')
-                ), 1))).label("with_phone"),
-                func.count(case((Contact.owner_id != None, 1))).label("assigned"),
-                func.count(case((Contact.owner_id == None, 1))).label("unassigned"),
-                func.count(case((and_(Contact.notes != None, Contact.notes != ''), 1))).label("with_notes"),
-                func.count(case((Contact.id.in_(meeting_subq), 1))).label("with_meetings")
+            stmt = (
+                select(
+                    func.count(Contact.id).label("total"),
+                    func.count(case((Contact.parent_contact_id == None, 1))).label("root"),
+                    func.count(case((and_(Contact.email != None, Contact.email != ''), 1))).label("with_email"),
+                    func.count(case((or_(
+                        and_(Contact.mobile_number != None, Contact.mobile_number != ''),
+                        and_(Contact.alternate_number != None, Contact.alternate_number != '')
+                    ), 1))).label("with_phone"),
+                    func.count(case((Contact.owner_id != None, 1))).label("assigned"),
+                    func.count(case((Contact.owner_id == None, 1))).label("unassigned"),
+                    func.count(case((and_(Contact.notes != None, Contact.notes != ''), 1))).label("with_notes"),
+                    func.count(meeting_subq.c.contact_id).label("with_meetings")
+                )
+                .select_from(Contact)
+                .outerjoin(meeting_subq, Contact.id == meeting_subq.c.contact_id)
             )
             if tid:
                 stmt = stmt.where(Contact.tenant_id == tid)
@@ -17983,7 +17994,9 @@ def get_contacts(
                 "with_meetings": stats_row[7] or 0,
             }
             _CONTACTS_STATS_CACHE[tid or 0] = (now_ts, stats)
-        except Exception:
+        except Exception as e:
+            session.rollback()
+            print(f"[get_contacts] stats query failed: {e}")
             stats = {
                 "total": total_matching,
                 "root": total_matching,
@@ -17998,16 +18011,17 @@ def get_contacts(
     import math
     total_pages = math.ceil(total_matching / effective_limit) if (effective_limit and effective_limit > 0 and total_matching > 0) else 1
 
-    available_tags = get_contact_tags_summary(session, tid)
-    return {
+    response = {
         "contacts": enriched,
         "stats": stats,
-        "available_tags": available_tags,
         "page": page,
         "limit": effective_limit or len(enriched),
         "total": total_matching,
         "total_pages": total_pages
     }
+    if include_tags:
+        response["available_tags"] = get_contact_tags_summary(session, tid)
+    return response
 
 
 @app.get("/contacts/{contact_id}/children")
