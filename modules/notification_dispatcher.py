@@ -19,7 +19,11 @@ from database import engine, EmailSettings, TenantSettings
 def get_tenant_notification_recipients(session: Session, tenant_id: Optional[int]) -> List[Dict[str, Any]]:
     if not tenant_id:
         return []
-    ts = session.exec(select(TenantSettings).where(TenantSettings.tenant_id == tenant_id)).first()
+    ts = session.exec(
+        select(TenantSettings)
+        .where(TenantSettings.tenant_id == tenant_id)
+        .execution_options(skip_tenant=True)
+    ).first()
     if not ts or not isinstance(ts.settings, dict):
         return []
     recipients = ts.settings.get("notification_email_recipients")
@@ -31,7 +35,11 @@ def get_tenant_notification_recipients(session: Session, tenant_id: Optional[int
 def get_tenant_smtp_config(session: Session, tenant_id: Optional[int]) -> Optional[Dict[str, Any]]:
     from modules import tenant_mailbox
     if tenant_id:
-        settings = session.exec(select(EmailSettings).where(EmailSettings.tenant_id == tenant_id)).first()
+        settings = session.exec(
+            select(EmailSettings)
+            .where(EmailSettings.tenant_id == tenant_id)
+            .execution_options(skip_tenant=True)
+        ).first()
         if settings and settings.from_email:
             password = tenant_mailbox.reveal(settings.smtp_pass) if settings.smtp_pass else None
             if password:
@@ -41,6 +49,7 @@ def get_tenant_smtp_config(session: Session, tenant_id: Optional[int]) -> Option
                     "host": settings.smtp_host or "smtp.gmail.com",
                     "port": int(settings.smtp_port or 587),
                     "from_name": settings.from_name or "CRM Notifications",
+                    "auth_user": settings.smtp_user or settings.from_email,
                 }
     # Fallback to system env
     sender = os.environ.get("EMAIL_SENDER") or os.environ.get("OUTLOOK_EMAIL")
@@ -261,11 +270,13 @@ def dispatch_event_notification(
                         send_email_outlook(
                             to_email=to_email,
                             subject=subject,
-                            body_html=body_html,
+                            body=body_html,
                             sender_email=smtp_cfg["sender"],
                             sender_password=smtp_cfg["password"],
                             smtp_server=smtp_cfg["host"],
                             smtp_port=smtp_cfg["port"],
+                            from_name=smtp_cfg.get("from_name"),
+                            auth_user=smtp_cfg.get("auth_user"),
                         )
                     except Exception as ex:
                         print(f"[NotificationDispatcher] Failed to send {event_key} to {to_email}: {ex}")
