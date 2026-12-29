@@ -4,6 +4,7 @@ import { API_BASE_URL } from "@/config";
 import { useLanguage } from "@/context/LanguageContext";
 import { useRole } from "@/context/RoleContext";
 import { useTenantConfig } from "@/context/TenantConfigContext";
+import { loadCustomFieldDefs, mergeConfiguredFields } from "@/lib/customFields";
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -404,6 +405,7 @@ function ContactsPageContent() {
 
   // Edit / Add Modal
   const [showModal, setShowModal] = useState(false);
+  const [contactCustomFields, setContactCustomFields] = useState<{ key: string; value: string }[]>([]);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [contactToDelete, setContactToDelete] = useState<any>(null);
 
@@ -855,6 +857,7 @@ function ContactsPageContent() {
       lead_ids: parentContact.linked_leads?.map((l: any) => l.id) || (parentContact.lead_id ? [parentContact.lead_id] : []),
       client_ids: parentContact.linked_clients?.map((c: any) => c.id) || (parentContact.client_id ? [parentContact.client_id] : [])
     });
+    setContactCustomFields(mergeConfiguredFields(loadCustomFieldDefs("contacts"), {}));
     setShowModal(true);
   };
 
@@ -881,6 +884,7 @@ function ContactsPageContent() {
       client_ids: contact.linked_clients?.map((c: any) => c.id) || (contact.client_id ? [contact.client_id] : []),
       is_primary: contact.linked_leads?.some((l: any) => l.is_primary) || contact.linked_clients?.some((c: any) => c.is_primary) || false,
     });
+    setContactCustomFields(mergeConfiguredFields(loadCustomFieldDefs("contacts"), contact.custom_fields || {}));
     setShowModal(true);
   };
 
@@ -947,7 +951,11 @@ function ContactsPageContent() {
       lead_id: form.lead_ids.length > 0 ? form.lead_ids[0] : undefined,
       client_id: form.client_ids.length > 0 ? form.client_ids[0] : undefined,
       role_at_company: form.designation.trim() || undefined,
-      is_primary: form.is_primary
+      is_primary: form.is_primary,
+      custom_fields: contactCustomFields.reduce((acc, curr) => {
+        if (curr.key.trim()) acc[curr.key.trim()] = curr.value.trim();
+        return acc;
+      }, {} as Record<string, string>)
     };
 
     if (isInstitute) {
@@ -1016,7 +1024,7 @@ function ContactsPageContent() {
             </Link>
           )}
           <button
-            onClick={() => { setForm(emptyForm); setShowModal(true); }}
+            onClick={() => { setForm(emptyForm); setContactCustomFields(mergeConfiguredFields(loadCustomFieldDefs("contacts"), {})); setShowModal(true); }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -1308,7 +1316,7 @@ function ContactsPageContent() {
               <option value="">🏷️ Tags {availableTags.length > 0 ? `(${availableTags.length})` : ""}</option>
               {availableTags.map(({ tag, count }) => (
                 <option key={tag} value={tag}>
-                  {tag} ({count.toLocaleString()})
+                  {tag} ({(count ?? 0).toLocaleString()})
                 </option>
               ))}
             </select>
@@ -1384,7 +1392,7 @@ function ContactsPageContent() {
                       ? "bg-indigo-600 text-white shadow-2xs"
                       : "bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-700"
                   }`}
-                  title={`${count.toLocaleString()} contacts with tag '${tag}'`}
+                  title={`${(count ?? 0).toLocaleString()} contacts with tag '${tag}'`}
                 >
                   <span>{tag}</span>
                   <span className={`text-[10px] px-1 rounded-full ${active ? "bg-indigo-700 text-white" : "bg-slate-100 dark:bg-zinc-700 text-slate-500 dark:text-zinc-400"}`}>
@@ -1451,7 +1459,7 @@ function ContactsPageContent() {
                                 <span className="truncate">{tag}</span>
                               </div>
                               <span className="text-[10px] text-slate-400 dark:text-zinc-500 shrink-0 ml-2">
-                                {count.toLocaleString()}
+                                {(count ?? 0).toLocaleString()}
                               </span>
                             </button>
                           );
@@ -1613,7 +1621,7 @@ function ContactsPageContent() {
                   <option value="">-- Select Tag ({availableTags.length} tags) --</option>
                   {availableTags.map(({ tag, count }) => (
                     <option key={tag} value={tag}>
-                      {tag} ({count.toLocaleString()} contacts)
+                      {tag} ({(count ?? 0).toLocaleString()} contacts)
                     </option>
                   ))}
                 </select>
@@ -2477,6 +2485,57 @@ function ContactsPageContent() {
                     <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1 block">{t("contacts.twitter_url")}</label>
                     <input type="text" value={form.twitter_url || ""} onChange={e => setForm({ ...form, twitter_url: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white" placeholder="https://twitter.com/..." />
                   </div>
+                </div>
+
+                {/* Custom / Additional Fields */}
+                <div className="border border-slate-200 dark:border-zinc-700 rounded-xl p-3 bg-slate-50/50 dark:bg-zinc-800/40 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-800 dark:text-zinc-200">
+                      {language === 'es' ? 'Campos Personalizados' : 'Custom / Additional Fields'}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setContactCustomFields(prev => [...prev, { key: "", value: "" }])}
+                      className="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> {language === 'es' ? 'Agregar Campo' : 'Add Field'}
+                    </button>
+                  </div>
+                  {contactCustomFields.length > 0 && (
+                    <div className="space-y-2">
+                      {contactCustomFields.map((cf, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="Field Name"
+                            value={cf.key}
+                            onChange={e => {
+                              const val = e.target.value;
+                              setContactCustomFields(prev => prev.map((item, i) => i === idx ? { ...item, key: val } : item));
+                            }}
+                            className="w-1/2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Value"
+                            value={cf.value}
+                            onChange={e => {
+                              const val = e.target.value;
+                              setContactCustomFields(prev => prev.map((item, i) => i === idx ? { ...item, value: val } : item));
+                            }}
+                            className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setContactCustomFields(prev => prev.filter((_, i) => i !== idx))}
+                            className="p-1.5 text-slate-400 hover:text-red-500 transition rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                          >
+                            <Trash className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 

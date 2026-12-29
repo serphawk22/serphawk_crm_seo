@@ -26,6 +26,7 @@ import LeadCallStatusBadge from "@/components/voice-agent/LeadCallStatusBadge";
 import PhoneInput from "@/components/PhoneInput";
 import { voiceAgentApi } from "@/lib/voiceAgentApi";
 import { leadStages, scheduleStage, type ScheduleStage } from "@/lib/leadWorkflow";
+import { loadCustomFieldDefs, mergeConfiguredFields } from "@/lib/customFields";
 
 interface Lead {
   id: number;
@@ -742,7 +743,7 @@ export default function LeadsPage() {
     setEditLead(null);
     const initialStatus = selectedSpace?.stages?.[0]?.name || "New";
     setForm({ ...emptyForm, status: initialStatus });
-    setCustomFields([]);
+    setCustomFields(mergeConfiguredFields(loadCustomFieldDefs("leads"), {}));
     setFormError(null);
     setAutofillUrl("");
     setAutofillSuccess(false);
@@ -756,11 +757,7 @@ export default function LeadsPage() {
     setAutofillUrl(lead.website || "");
     setAutofillSuccess(false);
     const existingCf = (lead as any).custom_fields || (lead as any).customFields || {};
-    setCustomFields(
-      typeof existingCf === "object" && existingCf !== null && !Array.isArray(existingCf)
-        ? Object.entries(existingCf).map(([k, v]) => ({ key: k, value: String(v) }))
-        : []
-    );
+    setCustomFields(mergeConfiguredFields(loadCustomFieldDefs("leads"), existingCf));
     setForm({
       ...emptyForm,
       company_name: lead.company_name,

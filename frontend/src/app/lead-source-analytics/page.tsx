@@ -163,7 +163,69 @@ export default function LeadSourceAnalyticsPage() {
     }
   };
 
-  const sourcesList = data?.sources || [];
+const LEAD_SOURCE_GROUPS: { label: string; pattern: RegExp }[] = [
+  { label: "OLO & JCtrans", pattern: /\bolo\b.*\bjc\s*tran[sc]\b|\bjc\s*tran[sc]\b.*\bolo\b/i },
+  { label: "GLA", pattern: /\bgla\b/i },
+  { label: "LinkedIn", pattern: /\blinkedin\b/i },
+  { label: "JCtrans", pattern: /\bjc\s*tran[sc]\b/i },
+  { label: "BNI", pattern: /\bbn[il]\b/i },
+  { label: "Google", pattern: /\bgoogle\b/i },
+  { label: "GAA", pattern: /\bgaa\b/i },
+  { label: "IICS Mumbai", pattern: /\b(iics|llcs)\b/i },
+  { label: "Emerge Network Agency", pattern: /\bemerge\b/i },
+  { label: "Magenta Logistics Network", pattern: /\bmagenta\b/i },
+  { label: "WWPC Network", pattern: /\bwwpc\b/i },
+  { label: "FIATA", pattern: /\bfiata\b/i },
+  { label: "OLO Network", pattern: /\bolo\b/i },
+  { label: "Shaheen", pattern: /\bshaheen\b/i },
+  { label: "Digifreight Network", pattern: /\bdigifreight\b/i },
+  { label: "Neptune Logistics Network", pattern: /\bneptune\b/i },
+  { label: "Intermodal", pattern: /\bintermodal\b/i },
+  { label: "Latam Network", pattern: /\blatam\b/i },
+  { label: "The Global Aircargo Forwarders Alliance", pattern: /\bglobal\s+air\s*cargo\s+forwarders\s+alliance\b/i },
+  { label: "GKF Conference", pattern: /\bgkf\b/i },
+  { label: "WCA", pattern: /\bwca\b/i },
+];
+
+function matchLeadSourceLabel(s: any): string | null {
+  const haystack = `${s?.source || ""} ${s?.utm_key || ""}`.trim();
+  if (!haystack) return null;
+  for (const grp of LEAD_SOURCE_GROUPS) {
+    if (grp.pattern.test(haystack)) return grp.label;
+  }
+  return null;
+}
+
+  const sourcesList = useMemo(() => {
+    const raw = data?.sources || [];
+    const grouped = new Map<string, any>();
+    for (const s of raw) {
+      const label = matchLeadSourceLabel(s);
+      if (!label) continue;
+      const existing = grouped.get(label);
+      if (!existing) {
+        grouped.set(label, { ...s, source: label });
+      } else {
+        const leads = Number(existing.leads || 0) + Number(s.leads || 0);
+        const converted = Number(existing.converted || 0) + Number(s.converted || 0);
+        const won_deals = Number(existing.won_deals || 0) + Number(s.won_deals || 0);
+        const won_revenue = Number(existing.won_revenue || 0) + Number(s.won_revenue || 0);
+        const total_cost = Number(existing.total_cost || 0) + Number(s.total_cost || 0);
+        grouped.set(label, {
+          ...existing,
+          leads,
+          converted,
+          won_deals,
+          won_revenue,
+          total_cost,
+          conversion_rate: leads > 0 ? Number(((converted / leads) * 100).toFixed(1)) : 0,
+          rev_per_lead: leads > 0 ? Math.round(won_revenue / leads) : 0,
+          score: Math.max(Number(existing.score || 0), Number(s.score || 0)),
+        });
+      }
+    }
+    return Array.from(grouped.values());
+  }, [data?.sources]);
   const totals = data?.totals || {};
   const highlights = data?.highlights || {};
   const momentum = data?.momentum || {};

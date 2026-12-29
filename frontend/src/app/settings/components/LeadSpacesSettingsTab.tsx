@@ -7,6 +7,7 @@ import {
   CheckCircle2, Sparkles, Building2, Calendar, Clock
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
+import EntityPipelineEditor from "./EntityPipelineEditor";
 
 export interface LeadStage {
   id: string;
@@ -85,6 +86,7 @@ function getAuthHeaders(): Record<string, string> {
 }
 
 export default function LeadSpacesSettingsTab() {
+  const [pipelineEntity, setPipelineEntity] = useState<"leads" | "clients" | "contacts">("leads");
   const { t } = useLanguage();
   const [spaces, setSpaces] = useState<LeadSpace[]>([]);
   const [loading, setLoading] = useState(true);
@@ -374,6 +376,37 @@ export default function LeadSpacesSettingsTab() {
 
   return (
     <div className="space-y-4 animate-in fade-in duration-300">
+      {/* Pipeline Entity Switcher: Leads / Clients / Contacts */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-white/10 rounded-xl shadow-2xs">
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-1 rounded-lg">
+          {([
+            { key: "leads", label: "Leads Pipeline" },
+            { key: "clients", label: "Clients Pipeline" },
+            { key: "contacts", label: "Contacts Pipeline" },
+          ] as const).map(item => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setPipelineEntity(item.key)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                pipelineEntity === item.key
+                  ? "bg-indigo-600 text-white shadow-2xs"
+                  : "text-slate-600 dark:text-zinc-300 hover:bg-white/70 dark:hover:bg-zinc-700"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] text-slate-400 dark:text-zinc-500 px-2">
+          Edit stages for Leads, Clients, and Contacts
+        </span>
+      </div>
+
+      {pipelineEntity !== "leads" ? (
+        <EntityPipelineEditor entity={pipelineEntity} />
+      ) : (
+        <>
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-white/10 rounded-xl shadow-2xs">
         <div>
@@ -985,6 +1018,8 @@ export default function LeadSpacesSettingsTab() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -48,6 +48,9 @@ export default function MeetingsPage() {
   const [saving, setSaving] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Meeting | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [leads, setLeads] = useState<any[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
@@ -61,7 +64,7 @@ export default function MeetingsPage() {
 
   const load = () => {
     setLoading(true);
-    fetch(`${API_BASE_URL}/meetings`)
+    fetch(`${API_BASE_URL}/meetings`, { cache: "no-store" })
       .then(r => r.json())
       .then(d => setMeetings(Array.isArray(d.meetings) ? d.meetings : []))
       .finally(() => setLoading(false));
@@ -184,10 +187,40 @@ export default function MeetingsPage() {
     load();
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm(t("meetings.confirm_delete"))) return;
-    await fetch(`${API_BASE_URL}/meetings/${id}`, { method: "DELETE" });
-    load();
+  const handleDelete = (id: number) => {
+    const target = meetings.find(m => m.id === id) || null;
+    setDeleteError(null);
+    setDeleteTarget(target);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/meetings/${deleteTarget.id}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let msg = `Failed to delete meeting (${res.status})`;
+        try {
+          const data = await res.json();
+          if (typeof data?.detail === "string" && data.detail) msg = data.detail;
+          else if (typeof data?.message === "string" && data.message) msg = data.message;
+        } catch {}
+        setDeleteError(msg);
+        return;
+      }
+      setMeetings(prev => prev.filter(m => m.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      load();
+    } catch (e) {
+      console.error("Failed to delete meeting", e);
+      setDeleteError("Network error while deleting meeting. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const attendeeArray = () => (form.attendees || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -1170,6 +1203,71 @@ export default function MeetingsPage() {
                 <button onClick={handleImport} disabled={!importFile || importing}
                   className="flex-1 py-2.5 rounded-xl bg-violet-600 text-white font-bold text-sm hover:bg-violet-700 disabled:opacity-50 transition-all flex items-center justify-center gap-2">
                   {importing && <Loader2 className="w-4 h-4 animate-spin" />} {t("meetings.import")}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => !deleting && setDeleteTarget(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-zinc-900 rounded-3xl shadow-2xl w-full max-w-md p-6 border border-slate-200 dark:border-zinc-700"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center shrink-0">
+                    <Trash2 className="w-5 h-5 text-red-500" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-black text-slate-800 dark:text-zinc-100">{t("meetings.confirm_delete")}</h2>
+                    <p className="text-xs text-slate-500 dark:text-zinc-400 line-clamp-1">{deleteTarget.title}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {deleteError && (
+                <div className="mb-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400">
+                  {deleteError}
+                </div>
+              )}
+              <div className="flex gap-3 mt-5">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 font-bold text-sm hover:bg-slate-200 dark:hover:bg-zinc-700 disabled:opacity-50 transition-all"
+                >
+                  {t("meetings.cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={confirmDelete}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 text-white font-bold text-sm hover:bg-red-700 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+                >
+                  {deleting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {t("meetings.delete")}
                 </button>
               </div>
             </motion.div>

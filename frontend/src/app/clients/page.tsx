@@ -44,6 +44,7 @@ import Link from 'next/link';
 import { API_BASE_URL } from '@/config';
 import { cn } from '@/lib/utils';
 import { useLanguage } from '@/context/LanguageContext';
+import { loadCustomFieldDefs, mergeConfiguredFields } from '@/lib/customFields';
 import DropClientModal from '@/components/DropClientModal';
 import { useTenantConfig } from '@/context/TenantConfigContext';
 import { useRole } from '@/context/RoleContext';
@@ -164,7 +165,7 @@ export default function ClientsPage() {
 
   useEffect(() => {
     if (searchParams && searchParams.get('action') === 'add') {
-      setClientCustomFields([]);
+      setClientCustomFields(mergeConfiguredFields(loadCustomFieldDefs('clients'), {}));
       setIsModalOpen(true);
     }
   }, [searchParams]);
@@ -713,7 +714,7 @@ export default function ClientsPage() {
             <button onClick={() => setIsOCRModalOpen(true)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-white/10 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/5 transition">
               <FileScan className="w-3.5 h-3.5" /> <span className="hidden sm:inline">{t("clients.ocr_scan")}</span>
             </button>
-            <button onClick={() => { setClientCustomFields([]); setIsModalOpen(true); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-xs transition">
+            <button onClick={() => { setClientCustomFields(mergeConfiguredFields(loadCustomFieldDefs('clients'), {})); setIsModalOpen(true); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shadow-xs transition">
               <Plus className="w-3.5 h-3.5" /> <span>{t("clients.add_client")}</span>
             </button>
           </div>

@@ -116,8 +116,9 @@ function CollapsibleSection({ title, icon: Icon, count, defaultOpen = false, acc
 // ─── Overview Tab — premium light ──────────────────────────────────────────
 function OverviewTab({ lead, employees, serviceRequests, activities, timeline, research, notes, conversations, leadId, onNotesRefresh, onConversationsRefresh, emails, handleGenerateAnalysis, isGeneratingResearch, onRefresh, onActivitySelect }: any) {
   const { t, language } = useLanguage();
-  const { isOn, settings, preset } = useTenantConfig();
+  const { isOn, settings, preset, brandName } = useTenantConfig();
   const isInstitute = isOn('institute') || preset === 'institute' || settings?.company_type === 'institute' || Boolean((settings as any)?.institute);
+  const isScmBpo = preset === 'bpo' || (brandName || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes('scmbpo');
   const recentActivities = (activities || []).slice(0, 8);
 
   // ── Add Note ────────────────────────────────────────────────────────────
@@ -505,6 +506,7 @@ function OverviewTab({ lead, employees, serviceRequests, activities, timeline, r
       </div>
 
       {/* ── Log Conversation ───────────────────────────────────────────────── */}
+      {!isScmBpo && (
       <div style={card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '13px 20px', borderBottom: '1px solid var(--border)', background: 'var(--bg-hover)' }}>
           <div style={{ background: 'var(--accent)', borderRadius: 9, padding: '5px 7px', display: 'flex' }}><MessageSquare size={13} color="#fff" /></div>
@@ -576,6 +578,7 @@ function OverviewTab({ lead, employees, serviceRequests, activities, timeline, r
           </div>
         )}
       </div>
+      )}
 
       {/* Recent Activity */}
       <CollapsibleSection title={t('lead_tabs.recent_activity') !== 'lead_tabs.recent_activity' ? t('lead_tabs.recent_activity') : 'Recent Activity'} icon={Activity} accentColor="#6366f1" defaultOpen={false}>

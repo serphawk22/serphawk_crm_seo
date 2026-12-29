@@ -16428,11 +16428,6 @@ def get_lead(lead_id: int, session: Session = Depends(get_session)):
     return {**_lead_row_dict(lead), **latest_call_info(session, [lead_id]).get(lead_id, {})}
 
 
-@app.get("/leads/{lead_id}/activities")
-def get_lead_activities(lead_id: int, session: Session = Depends(get_session)):
-    return {"activities": []}
-
-
 @app.get("/leads/{lead_id}/timeline")
 def get_lead_timeline(lead_id: int, session: Session = Depends(get_session)):
     lead = session.get(Lead, lead_id)
@@ -16470,6 +16465,14 @@ def get_lead_timeline(lead_id: int, session: Session = Depends(get_session)):
 
 @app.get("/leads/{lead_id}/activities")
 def get_lead_activities(lead_id: int, session: Session = Depends(get_session)):
+    lead = session.get(Lead, lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    tid = current_tenant_id.get()
+    if tid is not None and getattr(lead, "tenant_id", None) not in (None, tid):
+        raise HTTPException(status_code=404, detail="Lead not found")
+
     acts = session.exec(select(ActivityLog).where(
         ActivityLog.lead_id == lead_id).order_by(ActivityLog.createdAt.desc())).all()
     return {"activities": [a.dict() for a in acts]}
