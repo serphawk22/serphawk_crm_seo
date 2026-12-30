@@ -262,10 +262,7 @@ export default function CustomFieldsSettingsTab() {
                 <label className={labelCls}>
                   Primary contact name <span className="text-red-500">*</span>
                 </label>
-                <select className={inputCls} defaultValue="">
-                  <option value="" disabled>Select contact</option>
-                  <option value="sample">Sample Contact</option>
-                </select>
+                <input type="text" placeholder="Enter contact name" className={inputCls} />
               </div>
               <div>
                 <label className={labelCls}>Primary email</label>
