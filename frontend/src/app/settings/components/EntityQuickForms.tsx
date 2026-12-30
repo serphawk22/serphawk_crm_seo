@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Check, Loader2, UserPlus, Briefcase, AlertCircle } from "lucide-react";
+import { Building2, Check, Loader2, UserPlus, Briefcase, AlertCircle, Pencil, Eye, EyeOff, RotateCcw } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 
 export type QuickFormEntity = "leads" | "contacts" | "clients";
@@ -13,6 +13,60 @@ export interface QuickFormCustomField {
   options?: string;
   required?: boolean;
 }
+
+interface FieldOverride {
+  label?: string;
+  placeholder?: string;
+  required?: boolean;
+  hidden?: boolean;
+}
+
+type FormConfigMap = Record<QuickFormEntity, Record<string, FieldOverride>>;
+
+interface BaseFieldDef {
+  key: string;
+  defaultLabel: string;
+  defaultPlaceholder: string;
+  defaultRequired?: boolean;
+  kind: "text" | "email" | "tel" | "textarea" | "industry" | "source" | "status";
+  fullWidth?: boolean;
+}
+
+const STORAGE_KEY = "serphawk_entity_form_config_v1";
+
+const BASE_FIELDS: Record<QuickFormEntity, BaseFieldDef[]> = {
+  leads: [
+    { key: "company_name", defaultLabel: "Company Name", defaultPlaceholder: "e.g. Acme Corp", defaultRequired: true, kind: "text", fullWidth: true },
+    { key: "email", defaultLabel: "Email", defaultPlaceholder: "info@company.com", kind: "email" },
+    { key: "phone", defaultLabel: "Phone", defaultPlaceholder: "+91 98765 43210", kind: "tel" },
+    { key: "industry", defaultLabel: "Industry", defaultPlaceholder: "Select industry…", kind: "industry" },
+    { key: "source", defaultLabel: "Source", defaultPlaceholder: "Select source…", kind: "source" },
+    { key: "website", defaultLabel: "Website", defaultPlaceholder: "https://example.com", kind: "text" },
+    { key: "status", defaultLabel: "Status", defaultPlaceholder: "Select status…", kind: "status" },
+    { key: "address", defaultLabel: "Address", defaultPlaceholder: "City, Country", kind: "text", fullWidth: true },
+    { key: "notes", defaultLabel: "Notes", defaultPlaceholder: "Any additional context about this lead…", kind: "textarea", fullWidth: true },
+  ],
+  contacts: [
+    { key: "first_name", defaultLabel: "First Name", defaultPlaceholder: "e.g. John", defaultRequired: true, kind: "text" },
+    { key: "last_name", defaultLabel: "Last Name", defaultPlaceholder: "e.g. Doe", kind: "text" },
+    { key: "email", defaultLabel: "Email", defaultPlaceholder: "john@example.com", kind: "email" },
+    { key: "mobile_number", defaultLabel: "Mobile Number", defaultPlaceholder: "+1 234 567 890", kind: "tel" },
+    { key: "designation", defaultLabel: "Designation", defaultPlaceholder: "e.g. VP of Sales", kind: "text" },
+    { key: "department", defaultLabel: "Department", defaultPlaceholder: "e.g. Executive", kind: "text" },
+    { key: "linkedin_url", defaultLabel: "LinkedIn URL", defaultPlaceholder: "https://linkedin.com/in/...", kind: "text" },
+    { key: "twitter_url", defaultLabel: "Twitter URL", defaultPlaceholder: "https://twitter.com/...", kind: "text" },
+  ],
+  clients: [
+    { key: "companyName", defaultLabel: "Company Name", defaultPlaceholder: "Enter company name", defaultRequired: true, kind: "text" },
+    { key: "websiteUrl", defaultLabel: "Website URL", defaultPlaceholder: "https://company.com", kind: "text" },
+    { key: "email", defaultLabel: "Email", defaultPlaceholder: "client@company.com", kind: "email" },
+    { key: "projectName", defaultLabel: "Project Name", defaultPlaceholder: "Project name", kind: "text" },
+    { key: "gmbName", defaultLabel: "GMB Name", defaultPlaceholder: "Google Business name", kind: "text" },
+    { key: "seoStrategy", defaultLabel: "SEO Strategy", defaultPlaceholder: "SEO strategy", kind: "text" },
+    { key: "tagline", defaultLabel: "Tagline", defaultPlaceholder: "Company tagline", kind: "text", fullWidth: true },
+    { key: "targetKeywords", defaultLabel: "Target Keywords (comma separated)", defaultPlaceholder: "logistics bpo, freight forwarding, supply chain", kind: "textarea", fullWidth: true },
+  ],
+};
 
 interface EntityQuickFormsProps {
   customFields: Record<QuickFormEntity, QuickFormCustomField[]>;
@@ -50,63 +104,89 @@ export default function EntityQuickForms({
   onEntityChange,
 }: EntityQuickFormsProps) {
   const [entity, setEntity] = useState<QuickFormEntity>(initialEntity);
+  const [editMode, setEditMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [cfValues, setCfValues] = useState<Record<string, string>>({});
+  const [formConfig, setFormConfig] = useState<FormConfigMap>({ leads: {}, contacts: {}, clients: {} });
 
-  // Lead form state
-  const [leadForm, setLeadForm] = useState({
-    company_name: "",
-    email: "",
-    phone: "",
-    industry: "",
+  const [values, setValues] = useState<Record<string, string>>({
     source: "Website",
-    website: "",
     status: leadStatuses[0] || "New",
-    address: "",
-    notes: "",
-  });
-
-  // Contact form state
-  const [contactForm, setContactForm] = useState({
-    first_name: "",
-    last_name: "",
-    email: "",
-    mobile_number: "",
-    designation: "",
-    department: "",
-    linkedin_url: "",
-    twitter_url: "",
-  });
-
-  // Client form state
-  const [clientForm, setClientForm] = useState({
-    companyName: "",
-    websiteUrl: "",
-    email: "",
-    projectName: "",
-    gmbName: "",
-    seoStrategy: "",
-    tagline: "",
-    targetKeywords: "",
   });
 
   useEffect(() => {
     setEntity(initialEntity);
   }, [initialEntity]);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setFormConfig({
+            leads: parsed.leads || {},
+            contacts: parsed.contacts || {},
+            clients: parsed.clients || {},
+          });
+        }
+      }
+    } catch {}
+  }, []);
+
+  const persistConfig = (next: FormConfigMap) => {
+    setFormConfig(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const updateOverride = (fieldKey: string, patch: FieldOverride) => {
+    const entityMap = formConfig[entity] || {};
+    const next: FormConfigMap = {
+      ...formConfig,
+      [entity]: {
+        ...entityMap,
+        [fieldKey]: {
+          ...(entityMap[fieldKey] || {}),
+          ...patch,
+        },
+      },
+    };
+    persistConfig(next);
+  };
+
+  const resetEntityConfig = () => {
+    persistConfig({ ...formConfig, [entity]: {} });
+    setNotice({ text: `Reset ${entity} form fields to defaults.` });
+  };
+
   const switchEntity = (next: QuickFormEntity) => {
     setEntity(next);
     setNotice(null);
     setCfValues({});
+    setValues({ source: "Website", status: leadStatuses[0] || "New" });
     onEntityChange?.(next);
   };
 
-  const activeFields = customFields[entity] || [];
+  const baseDefs = BASE_FIELDS[entity];
+  const entityOverrides = formConfig[entity] || {};
+  const activeCustomFields = customFields[entity] || [];
+
+  const getFieldMeta = (def: BaseFieldDef) => {
+    const ov = entityOverrides[def.key] || {};
+    return {
+      label: ov.label !== undefined ? ov.label : def.defaultLabel,
+      placeholder: ov.placeholder !== undefined ? ov.placeholder : def.defaultPlaceholder,
+      required: ov.required !== undefined ? ov.required : Boolean(def.defaultRequired),
+      hidden: Boolean(ov.hidden),
+    };
+  };
 
   const buildCustomFieldsObj = () => {
     const out: Record<string, string> = {};
-    for (const f of activeFields) {
+    for (const f of activeCustomFields) {
       const val = (cfValues[f.key] || "").trim();
       if (val) out[f.key] = val;
     }
@@ -115,158 +195,100 @@ export default function EntityQuickForms({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (editMode) {
+      setEditMode(false);
+      setNotice({ text: `Saved ${entity} form layout.` });
+      return;
+    }
     setNotice(null);
     const cfObj = buildCustomFieldsObj();
 
-    if (entity === "leads") {
-      if (!leadForm.company_name.trim()) {
-        setNotice({ text: "Company name is required.", isError: true });
+    // Validate required visible standard fields
+    for (const def of baseDefs) {
+      const meta = getFieldMeta(def);
+      if (!meta.hidden && meta.required && !(values[def.key] || "").trim()) {
+        setNotice({ text: `${meta.label || def.defaultLabel} is required.`, isError: true });
         return;
       }
-      setSaving(true);
-      try {
-        const res = await fetch(`${API_BASE_URL}/leads`, {
+    }
+
+    setSaving(true);
+    try {
+      let res: Response;
+      if (entity === "leads") {
+        res = await fetch(`${API_BASE_URL}/leads`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            company_name: leadForm.company_name.trim(),
-            email: leadForm.email.trim() || undefined,
-            phone: leadForm.phone.trim() || undefined,
-            industry: leadForm.industry || undefined,
-            source: leadForm.source || "Website",
-            website: leadForm.website.trim() || undefined,
-            status: leadForm.status || "New",
-            address: leadForm.address.trim() || undefined,
-            notes: leadForm.notes.trim() || undefined,
+            company_name: (values.company_name || "").trim(),
+            email: (values.email || "").trim() || undefined,
+            phone: (values.phone || "").trim() || undefined,
+            industry: values.industry || undefined,
+            source: values.source || "Website",
+            website: (values.website || "").trim() || undefined,
+            status: values.status || "New",
+            address: (values.address || "").trim() || undefined,
+            notes: (values.notes || "").trim() || undefined,
             custom_fields: cfObj,
           }),
         });
-        if (!res.ok) {
-          let err = `Could not create lead (${res.status})`;
-          try {
-            const d = await res.json();
-            if (typeof d?.detail === "string") err = d.detail;
-          } catch {}
-          setNotice({ text: err, isError: true });
-          return;
-        }
-        setLeadForm({
-          company_name: "",
-          email: "",
-          phone: "",
-          industry: "",
-          source: "Website",
-          website: "",
-          status: leadStatuses[0] || "New",
-          address: "",
-          notes: "",
-        });
-        setCfValues({});
-        setNotice({ text: "Lead created successfully." });
-      } catch {
-        setNotice({ text: "Network error while creating lead.", isError: true });
-      } finally {
-        setSaving(false);
-      }
-    } else if (entity === "contacts") {
-      if (!contactForm.first_name.trim()) {
-        setNotice({ text: "First name is required.", isError: true });
-        return;
-      }
-      setSaving(true);
-      try {
-        const res = await fetch(`${API_BASE_URL}/contacts`, {
+      } else if (entity === "contacts") {
+        res = await fetch(`${API_BASE_URL}/contacts`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            first_name: contactForm.first_name.trim(),
-            last_name: contactForm.last_name.trim() || undefined,
-            email: contactForm.email.trim() || undefined,
-            mobile_number: contactForm.mobile_number.trim() || undefined,
-            designation: contactForm.designation.trim() || undefined,
-            department: contactForm.department.trim() || undefined,
-            linkedin_url: contactForm.linkedin_url.trim() || undefined,
-            twitter_url: contactForm.twitter_url.trim() || undefined,
+            first_name: (values.first_name || "").trim(),
+            last_name: (values.last_name || "").trim() || undefined,
+            email: (values.email || "").trim() || undefined,
+            mobile_number: (values.mobile_number || "").trim() || undefined,
+            designation: (values.designation || "").trim() || undefined,
+            department: (values.department || "").trim() || undefined,
+            linkedin_url: (values.linkedin_url || "").trim() || undefined,
+            twitter_url: (values.twitter_url || "").trim() || undefined,
             custom_fields: cfObj,
           }),
         });
-        if (!res.ok) {
-          let err = `Could not create contact (${res.status})`;
-          try {
-            const d = await res.json();
-            if (typeof d?.detail === "string") err = d.detail;
-          } catch {}
-          setNotice({ text: err, isError: true });
-          return;
-        }
-        setContactForm({
-          first_name: "",
-          last_name: "",
-          email: "",
-          mobile_number: "",
-          designation: "",
-          department: "",
-          linkedin_url: "",
-          twitter_url: "",
-        });
-        setCfValues({});
-        setNotice({ text: "Contact created successfully." });
-      } catch {
-        setNotice({ text: "Network error while creating contact.", isError: true });
-      } finally {
-        setSaving(false);
-      }
-    } else {
-      if (!clientForm.companyName.trim()) {
-        setNotice({ text: "Company name is required.", isError: true });
-        return;
-      }
-      setSaving(true);
-      try {
-        const res = await fetch(`${API_BASE_URL}/clients`, {
+      } else {
+        res = await fetch(`${API_BASE_URL}/clients`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            companyName: clientForm.companyName.trim(),
-            websiteUrl: clientForm.websiteUrl.trim() || undefined,
-            email: clientForm.email.trim() || undefined,
-            projectName: clientForm.projectName.trim() || undefined,
-            gmbName: clientForm.gmbName.trim() || undefined,
-            seoStrategy: clientForm.seoStrategy.trim() || undefined,
-            tagline: clientForm.tagline.trim() || undefined,
-            targetKeywords: clientForm.targetKeywords
-              ? clientForm.targetKeywords.split(",").map(k => k.trim()).filter(Boolean)
-              : [],
+            companyName: (values.companyName || "").trim(),
+            websiteUrl: (values.websiteUrl || "").trim() || undefined,
+            email: (values.email || "").trim() || undefined,
+            projectName: (values.projectName || "").trim() || undefined,
+            gmbName: (values.gmbName || "").trim() || undefined,
+            seoStrategy: (values.seoStrategy || "").trim() || undefined,
+            tagline: (values.tagline || "").trim() || undefined,
+            targetKeywords: (values.targetKeywords || "")
+              .split(",")
+              .map((k) => k.trim())
+              .filter(Boolean),
             customFields: cfObj,
             custom_fields: cfObj,
           }),
         });
-        if (!res.ok) {
-          let err = `Could not create client (${res.status})`;
-          try {
-            const d = await res.json();
-            if (typeof d?.detail === "string") err = d.detail;
-          } catch {}
-          setNotice({ text: err, isError: true });
-          return;
-        }
-        setClientForm({
-          companyName: "",
-          websiteUrl: "",
-          email: "",
-          projectName: "",
-          gmbName: "",
-          seoStrategy: "",
-          tagline: "",
-          targetKeywords: "",
-        });
-        setCfValues({});
-        setNotice({ text: "Client created successfully." });
-      } catch {
-        setNotice({ text: "Network error while creating client.", isError: true });
-      } finally {
-        setSaving(false);
       }
+
+      if (!res.ok) {
+        let err = `Could not save (${res.status})`;
+        try {
+          const d = await res.json();
+          if (typeof d?.detail === "string") err = d.detail;
+        } catch {}
+        setNotice({ text: err, isError: true });
+        return;
+      }
+
+      setValues({ source: "Website", status: leadStatuses[0] || "New" });
+      setCfValues({});
+      setNotice({
+        text: `${entity === "leads" ? "Lead" : entity === "contacts" ? "Contact" : "Client"} created successfully.`,
+      });
+    } catch {
+      setNotice({ text: "Network error while saving.", isError: true });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -276,40 +298,60 @@ export default function EntityQuickForms({
 
   return (
     <div className="rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden">
-      {/* Header + Entity Form Tabs */}
+      {/* Header + Entity Tabs + Edit Form Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800">
         <div>
           <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-            <span>CRM Forms (Direct Edit &amp; Create)</span>
+            <span>CRM Forms</span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/40">
               B2B &amp; B2C
             </span>
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
-            Create and edit Leads, Contacts, and Clients directly from Settings — configured custom fields appear automatically below each form.
+            {editMode
+              ? "Rename labels, edit placeholders, toggle required flags, or hide/show fields for this form."
+              : "Click Edit Form to customize field labels, placeholders, required flags, and visibility."}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-1 rounded-lg">
-          {([
-            { key: "leads", label: "Add New Lead", Icon: Building2 },
-            { key: "contacts", label: "Add New Contact", Icon: UserPlus },
-            { key: "clients", label: "Add New Client", Icon: Briefcase },
-          ] as const).map(({ key, label, Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => switchEntity(key)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                entity === key
-                  ? "bg-indigo-600 text-white shadow-2xs"
-                  : "text-slate-600 dark:text-zinc-300 hover:bg-white/60 dark:hover:bg-zinc-700"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-1 rounded-lg">
+            {([
+              { key: "leads", label: "Add New Lead", Icon: Building2 },
+              { key: "contacts", label: "Add New Contact", Icon: UserPlus },
+              { key: "clients", label: "Add New Client", Icon: Briefcase },
+            ] as const).map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => switchEntity(key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  entity === key
+                    ? "bg-indigo-600 text-white shadow-2xs"
+                    : "text-slate-600 dark:text-zinc-300 hover:bg-white/60 dark:hover:bg-zinc-700"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditMode((p) => !p);
+              setNotice(null);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              editMode
+                ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
+                : "bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700"
+            }`}
+          >
+            {editMode ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+            <span>{editMode ? "Done Editing" : "Edit Form"}</span>
+          </button>
         </div>
       </div>
 
@@ -327,298 +369,146 @@ export default function EntityQuickForms({
           </div>
         )}
 
-        {/* ── ADD NEW LEAD FORM ── */}
-        {entity === "leads" && (
-          <div className="space-y-3">
-            <div>
-              <label className={labelCls}>Company Name <span className="text-rose-500">*</span></label>
-              <input
-                type="text"
-                value={leadForm.company_name}
-                onChange={e => setLeadForm(f => ({ ...f, company_name: e.target.value }))}
-                placeholder="e.g. Acme Corp"
-                className={inputCls}
-              />
+        {/* ── EDIT MODE: customize every standard field inline ── */}
+        {editMode ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Customize {entity} Form Fields
+              </span>
+              <button
+                type="button"
+                onClick={resetEntityConfig}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset defaults
+              </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Email</label>
-                <input
-                  type="email"
-                  value={leadForm.email}
-                  onChange={e => setLeadForm(f => ({ ...f, email: e.target.value }))}
-                  placeholder="info@company.com"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Phone</label>
-                <input
-                  type="tel"
-                  value={leadForm.phone}
-                  onChange={e => setLeadForm(f => ({ ...f, phone: e.target.value }))}
-                  placeholder="+91 98765 43210"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Industry</label>
-                <select
-                  value={leadForm.industry}
-                  onChange={e => setLeadForm(f => ({ ...f, industry: e.target.value }))}
-                  className={inputCls}
-                >
-                  <option value="">Select industry…</option>
-                  {industries.map(ind => (
-                    <option key={ind} value={ind}>{ind}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Source</label>
-                <select
-                  value={leadForm.source}
-                  onChange={e => setLeadForm(f => ({ ...f, source: e.target.value }))}
-                  className={inputCls}
-                >
-                  {sources.map(src => (
-                    <option key={src} value={src}>{src}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Website</label>
-                <input
-                  type="text"
-                  value={leadForm.website}
-                  onChange={e => setLeadForm(f => ({ ...f, website: e.target.value }))}
-                  placeholder="https://example.com"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Status</label>
-                <select
-                  value={leadForm.status}
-                  onChange={e => setLeadForm(f => ({ ...f, status: e.target.value }))}
-                  className={inputCls}
-                >
-                  {leadStatuses.map(st => (
-                    <option key={st} value={st}>{st}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className={labelCls}>Address</label>
-              <input
-                type="text"
-                value={leadForm.address}
-                onChange={e => setLeadForm(f => ({ ...f, address: e.target.value }))}
-                placeholder="City, Country"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Notes</label>
-              <textarea
-                rows={2}
-                value={leadForm.notes}
-                onChange={e => setLeadForm(f => ({ ...f, notes: e.target.value }))}
-                placeholder="Any additional context about this lead…"
-                className={`${inputCls} resize-none`}
-              />
+            <div className="divide-y divide-slate-100 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-700 overflow-hidden">
+              {baseDefs.map((def) => {
+                const meta = getFieldMeta(def);
+                return (
+                  <div
+                    key={def.key}
+                    className={`grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto] gap-2.5 items-center px-3 py-2.5 ${
+                      meta.hidden ? "bg-slate-50/70 dark:bg-zinc-800/40 opacity-60" : "bg-white dark:bg-zinc-900"
+                    }`}
+                  >
+                    <div>
+                      <span className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">Label ({def.key})</span>
+                      <input
+                        type="text"
+                        value={meta.label}
+                        onChange={(e) => updateOverride(def.key, { label: e.target.value })}
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">Placeholder</span>
+                      <input
+                        type="text"
+                        value={meta.placeholder}
+                        onChange={(e) => updateOverride(def.key, { placeholder: e.target.value })}
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-zinc-300 cursor-pointer select-none sm:pt-3">
+                      <input
+                        type="checkbox"
+                        checked={meta.required}
+                        onChange={(e) => updateOverride(def.key, { required: e.target.checked })}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      Required
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => updateOverride(def.key, { hidden: !meta.hidden })}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer sm:mt-3 ${
+                        meta.hidden
+                          ? "bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300"
+                          : "bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300"
+                      }`}
+                      title={meta.hidden ? "Show field" : "Hide field"}
+                    >
+                      {meta.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      {meta.hidden ? "Hidden" : "Visible"}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        )}
-
-        {/* ── ADD NEW CONTACT FORM ── */}
-        {entity === "contacts" && (
+        ) : (
+          /* ── LIVE EDITABLE FORM ── */
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={labelCls}>First Name <span className="text-rose-500">*</span></label>
-              <input
-                type="text"
-                value={contactForm.first_name}
-                onChange={e => setContactForm(f => ({ ...f, first_name: e.target.value }))}
-                placeholder="e.g. John"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Last Name</label>
-              <input
-                type="text"
-                value={contactForm.last_name}
-                onChange={e => setContactForm(f => ({ ...f, last_name: e.target.value }))}
-                placeholder="e.g. Doe"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Email</label>
-              <input
-                type="email"
-                value={contactForm.email}
-                onChange={e => setContactForm(f => ({ ...f, email: e.target.value }))}
-                placeholder="john@example.com"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Mobile Number</label>
-              <input
-                type="tel"
-                value={contactForm.mobile_number}
-                onChange={e => setContactForm(f => ({ ...f, mobile_number: e.target.value }))}
-                placeholder="+1 234 567 890"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Designation</label>
-              <input
-                type="text"
-                value={contactForm.designation}
-                onChange={e => setContactForm(f => ({ ...f, designation: e.target.value }))}
-                placeholder="e.g. VP of Sales"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Department</label>
-              <input
-                type="text"
-                value={contactForm.department}
-                onChange={e => setContactForm(f => ({ ...f, department: e.target.value }))}
-                placeholder="e.g. Executive"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>LinkedIn URL</label>
-              <input
-                type="text"
-                value={contactForm.linkedin_url}
-                onChange={e => setContactForm(f => ({ ...f, linkedin_url: e.target.value }))}
-                placeholder="https://linkedin.com/in/..."
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Twitter URL</label>
-              <input
-                type="text"
-                value={contactForm.twitter_url}
-                onChange={e => setContactForm(f => ({ ...f, twitter_url: e.target.value }))}
-                placeholder="https://twitter.com/..."
-                className={inputCls}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* ── ADD NEW CLIENT FORM ── */}
-        {entity === "clients" && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Company Name <span className="text-rose-500">*</span></label>
-                <input
-                  type="text"
-                  value={clientForm.companyName}
-                  onChange={e => setClientForm(f => ({ ...f, companyName: e.target.value }))}
-                  placeholder="Enter company name"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Website URL</label>
-                <input
-                  type="text"
-                  value={clientForm.websiteUrl}
-                  onChange={e => setClientForm(f => ({ ...f, websiteUrl: e.target.value }))}
-                  placeholder="https://company.com"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Email</label>
-                <input
-                  type="email"
-                  value={clientForm.email}
-                  onChange={e => setClientForm(f => ({ ...f, email: e.target.value }))}
-                  placeholder="client@company.com"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Project Name</label>
-                <input
-                  type="text"
-                  value={clientForm.projectName}
-                  onChange={e => setClientForm(f => ({ ...f, projectName: e.target.value }))}
-                  placeholder="Project name"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>GMB Name</label>
-                <input
-                  type="text"
-                  value={clientForm.gmbName}
-                  onChange={e => setClientForm(f => ({ ...f, gmbName: e.target.value }))}
-                  placeholder="Google Business name"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>SEO Strategy</label>
-                <input
-                  type="text"
-                  value={clientForm.seoStrategy}
-                  onChange={e => setClientForm(f => ({ ...f, seoStrategy: e.target.value }))}
-                  placeholder="SEO strategy"
-                  className={inputCls}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelCls}>Tagline</label>
-              <input
-                type="text"
-                value={clientForm.tagline}
-                onChange={e => setClientForm(f => ({ ...f, tagline: e.target.value }))}
-                placeholder="Company tagline"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Target Keywords (comma separated)</label>
-              <textarea
-                rows={2}
-                value={clientForm.targetKeywords}
-                onChange={e => setClientForm(f => ({ ...f, targetKeywords: e.target.value }))}
-                placeholder="logistics bpo, freight forwarding, supply chain"
-                className={`${inputCls} resize-none`}
-              />
-            </div>
+            {baseDefs.map((def) => {
+              const meta = getFieldMeta(def);
+              if (meta.hidden) return null;
+              const val = values[def.key] || "";
+              const setVal = (v: string) => setValues((prev) => ({ ...prev, [def.key]: v }));
+              return (
+                <div key={def.key} className={def.fullWidth ? "sm:col-span-2" : ""}>
+                  <label className={labelCls}>
+                    {meta.label || def.defaultLabel}
+                    {meta.required && <span className="text-rose-500 ml-0.5">*</span>}
+                  </label>
+                  {def.kind === "industry" ? (
+                    <select value={val} onChange={(e) => setVal(e.target.value)} className={inputCls}>
+                      <option value="">{meta.placeholder || "Select industry…"}</option>
+                      {industries.map((ind) => (
+                        <option key={ind} value={ind}>{ind}</option>
+                      ))}
+                    </select>
+                  ) : def.kind === "source" ? (
+                    <select value={val || "Website"} onChange={(e) => setVal(e.target.value)} className={inputCls}>
+                      {sources.map((src) => (
+                        <option key={src} value={src}>{src}</option>
+                      ))}
+                    </select>
+                  ) : def.kind === "status" ? (
+                    <select value={val || leadStatuses[0] || "New"} onChange={(e) => setVal(e.target.value)} className={inputCls}>
+                      {leadStatuses.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                  ) : def.kind === "textarea" ? (
+                    <textarea
+                      rows={2}
+                      value={val}
+                      onChange={(e) => setVal(e.target.value)}
+                      placeholder={meta.placeholder}
+                      className={`${inputCls} resize-none`}
+                    />
+                  ) : (
+                    <input
+                      type={def.kind}
+                      value={val}
+                      onChange={(e) => setVal(e.target.value)}
+                      placeholder={meta.placeholder}
+                      className={inputCls}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
         {/* ── Permanent Custom Fields for active entity ── */}
-        {activeFields.length > 0 && (
+        {!editMode && activeCustomFields.length > 0 && (
           <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-              Custom Fields ({activeFields.length})
+              Custom Fields ({activeCustomFields.length})
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {activeFields.map(field => {
+              {activeCustomFields.map((field) => {
                 const opts =
                   field.type === "select"
                     ? getDropdownOptions
                       ? getDropdownOptions(field)
-                      : (field.options || "").split(",").map(o => o.trim()).filter(Boolean)
+                      : (field.options || "").split(",").map((o) => o.trim()).filter(Boolean)
                     : [];
                 return (
                   <div key={field.key}>
@@ -629,11 +519,11 @@ export default function EntityQuickForms({
                     {field.type === "select" ? (
                       <select
                         value={cfValues[field.key] || ""}
-                        onChange={e => setCfValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                        onChange={(e) => setCfValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
                         className={inputCls}
                       >
                         <option value="">Select {field.label.toLowerCase()}</option>
-                        {opts.map(opt => (
+                        {opts.map((opt) => (
                           <option key={opt} value={opt}>{opt}</option>
                         ))}
                       </select>
@@ -641,7 +531,7 @@ export default function EntityQuickForms({
                       <textarea
                         rows={2}
                         value={cfValues[field.key] || ""}
-                        onChange={e => setCfValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                        onChange={(e) => setCfValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
                         placeholder={`Enter ${field.label.toLowerCase()}`}
                         className={`${inputCls} resize-none`}
                       />
@@ -649,7 +539,7 @@ export default function EntityQuickForms({
                       <input
                         type={field.type === "phone" ? "tel" : field.type}
                         value={cfValues[field.key] || ""}
-                        onChange={e => setCfValues(prev => ({ ...prev, [field.key]: e.target.value }))}
+                        onChange={(e) => setCfValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
                         placeholder={`Enter ${field.label.toLowerCase()}`}
                         className={inputCls}
                       />
@@ -666,8 +556,13 @@ export default function EntityQuickForms({
           <button
             type="button"
             onClick={() => {
-              setCfValues({});
-              setNotice(null);
+              if (editMode) {
+                setEditMode(false);
+              } else {
+                setValues({ source: "Website", status: leadStatuses[0] || "New" });
+                setCfValues({});
+                setNotice(null);
+              }
             }}
             className="px-4 py-2 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 cursor-pointer"
           >
@@ -680,7 +575,13 @@ export default function EntityQuickForms({
           >
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>
-              {entity === "leads" ? "Create Lead" : entity === "contacts" ? "Save Contact" : "Create Client"}
+              {editMode
+                ? "Save Form Layout"
+                : entity === "leads"
+                  ? "Create Lead"
+                  : entity === "contacts"
+                    ? "Save Contact"
+                    : "Create Client"}
             </span>
           </button>
         </div>
