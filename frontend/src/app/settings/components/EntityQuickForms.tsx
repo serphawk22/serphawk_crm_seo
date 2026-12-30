@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Check, Loader2, UserPlus, Briefcase, AlertCircle, Pencil, Eye, EyeOff, RotateCcw } from "lucide-react";
+import { Building2, Check, Loader2, UserPlus, Briefcase, AlertCircle, Pencil, Eye, EyeOff, RotateCcw, Plus, Trash2 } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 
 export type QuickFormEntity = "leads" | "contacts" | "clients";
@@ -21,7 +21,18 @@ interface FieldOverride {
   hidden?: boolean;
 }
 
+interface ExtraFieldDef {
+  key: string;
+  label: string;
+  type: "text" | "number" | "date" | "select" | "email" | "phone" | "textarea";
+  placeholder?: string;
+  options?: string;
+  required?: boolean;
+  hidden?: boolean;
+}
+
 type FormConfigMap = Record<QuickFormEntity, Record<string, FieldOverride>>;
+type ExtraFieldsMap = Record<QuickFormEntity, ExtraFieldDef[]>;
 
 interface BaseFieldDef {
   key: string;
@@ -109,6 +120,14 @@ export default function EntityQuickForms({
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [cfValues, setCfValues] = useState<Record<string, string>>({});
   const [formConfig, setFormConfig] = useState<FormConfigMap>({ leads: {}, contacts: {}, clients: {} });
+  const [extraFields, setExtraFields] = useState<ExtraFieldsMap>({ leads: [], contacts: [], clients: [] });
+  const [newExtra, setNewExtra] = useState<{ label: string; type: ExtraFieldDef["type"]; placeholder: string; options: string; required: boolean }>({
+    label: "",
+    type: "text",
+    placeholder: "",
+    options: "",
+    required: false,
+  });
 
   const [values, setValues] = useState<Record<string, string>>({
     source: "Website",
@@ -130,16 +149,63 @@ export default function EntityQuickForms({
             contacts: parsed.contacts || {},
             clients: parsed.clients || {},
           });
+          if (parsed.extraFields && typeof parsed.extraFields === "object") {
+            setExtraFields({
+              leads: Array.isArray(parsed.extraFields.leads) ? parsed.extraFields.leads : [],
+              contacts: Array.isArray(parsed.extraFields.contacts) ? parsed.extraFields.contacts : [],
+              clients: Array.isArray(parsed.extraFields.clients) ? parsed.extraFields.clients : [],
+            });
+          }
         }
       }
     } catch {}
   }, []);
 
-  const persistConfig = (next: FormConfigMap) => {
-    setFormConfig(next);
+  const persistAll = (nextCfg: FormConfigMap, nextExtra: ExtraFieldsMap) => {
+    setFormConfig(nextCfg);
+    setExtraFields(nextExtra);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...nextCfg, extraFields: nextExtra }));
     } catch {}
+  };
+
+  const persistConfig = (next: FormConfigMap) => persistAll(next, extraFields);
+
+  const addExtraField = () => {
+    const label = newExtra.label.trim();
+    if (!label) return;
+    const key = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || `field_${Date.now()}`;
+    const existing = extraFields[entity] || [];
+    if (existing.some((f) => f.key === key)) {
+      setNotice({ text: `A field named "${label}" already exists.`, isError: true });
+      return;
+    }
+    const created: ExtraFieldDef = {
+      key,
+      label,
+      type: newExtra.type,
+      placeholder: newExtra.type === "select" ? `Select ${label.toLowerCase()}` : (newExtra.placeholder.trim() || `Enter ${label.toLowerCase()}`),
+      options: newExtra.type === "select" ? newExtra.options.trim() : undefined,
+      required: newExtra.required,
+      hidden: false,
+    };
+    persistAll(formConfig, { ...extraFields, [entity]: [...existing, created] });
+    setNewExtra({ label: "", type: "text", placeholder: "", options: "", required: false });
+    setNotice({ text: `Added "${label}" to ${entity} form.` });
+  };
+
+  const removeExtraField = (key: string) => {
+    persistAll(formConfig, {
+      ...extraFields,
+      [entity]: (extraFields[entity] || []).filter((f) => f.key !== key),
+    });
+  };
+
+  const updateExtraField = (key: string, patch: Partial<ExtraFieldDef>) => {
+    persistAll(formConfig, {
+      ...extraFields,
+      [entity]: (extraFields[entity] || []).map((f) => (f.key === key ? { ...f, ...patch } : f)),
+    });
   };
 
   const updateOverride = (fieldKey: string, patch: FieldOverride) => {
@@ -172,7 +238,17 @@ export default function EntityQuickForms({
 
   const baseDefs = BASE_FIELDS[entity];
   const entityOverrides = formConfig[entity] || {};
-  const activeCustomFields = customFields[entity] || [];
+  const entityExtraFields = extraFields[entity] || [];
+  const activeCustomFields: QuickFormCustomField[] = [
+    ...(customFields[entity] || []),
+    ...entityExtraFields.filter((ef) => !ef.hidden).map((ef) => ({
+      key: ef.key,
+      label: ef.label,
+      type: ef.type,
+      options: ef.options,
+      required: ef.required,
+    })),
+  ];
 
   const getFieldMeta = (def: BaseFieldDef) => {
     const ov = entityOverrides[def.key] || {};
@@ -438,6 +514,153 @@ export default function EntityQuickForms({
                   </div>
                 );
               })}
+            </div>
+
+            {/* Extra custom fields added directly inside Edit Form */}
+            {entityExtraFields.length > 0 && (
+              <div className="divide-y divide-slate-100 dark:divide-zinc-800 rounded-xl border border-indigo-200/80 dark:border-indigo-900/50 overflow-hidden">
+                {entityExtraFields.map((ef) => (
+                  <div
+                    key={ef.key}
+                    className={`grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto_auto] gap-2.5 items-center px-3 py-2.5 ${
+                      ef.hidden ? "bg-slate-50/70 dark:bg-zinc-800/40 opacity-60" : "bg-indigo-50/20 dark:bg-indigo-950/10"
+                    }`}
+                  >
+                    <div>
+                      <span className="block text-[9px] font-bold uppercase text-indigo-500 mb-0.5">
+                        Custom ({ef.type}) · {ef.key}
+                      </span>
+                      <input
+                        type="text"
+                        value={ef.label}
+                        onChange={(e) => updateExtraField(ef.key, { label: e.target.value })}
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">
+                        {ef.type === "select" ? "Options (comma-separated)" : "Placeholder"}
+                      </span>
+                      <input
+                        type="text"
+                        value={ef.type === "select" ? (ef.options || "") : (ef.placeholder || "")}
+                        onChange={(e) =>
+                          updateExtraField(
+                            ef.key,
+                            ef.type === "select" ? { options: e.target.value } : { placeholder: e.target.value }
+                          )
+                        }
+                        className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-zinc-300 cursor-pointer select-none sm:pt-3">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ef.required)}
+                        onChange={(e) => updateExtraField(ef.key, { required: e.target.checked })}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      Required
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => updateExtraField(ef.key, { hidden: !ef.hidden })}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer sm:mt-3 ${
+                        ef.hidden
+                          ? "bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300"
+                          : "bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300"
+                      }`}
+                    >
+                      {ef.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      {ef.hidden ? "Hidden" : "Visible"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeExtraField(ef.key)}
+                      className="p-1.5 rounded-md text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer sm:mt-3"
+                      title="Delete field"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* + Add New Field Panel */}
+            <div className="rounded-xl border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/20 p-3 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add New Field to {entity}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_1fr_auto] gap-2 items-end">
+                <div>
+                  <span className="block text-[9px] font-bold uppercase text-slate-500 mb-0.5">Field Label *</span>
+                  <input
+                    type="text"
+                    value={newExtra.label}
+                    onChange={(e) => setNewExtra((p) => ({ ...p, label: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addExtraField();
+                      }
+                    }}
+                    placeholder="e.g. GST Number, Budget"
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[9px] font-bold uppercase text-slate-500 mb-0.5">Type</span>
+                  <select
+                    value={newExtra.type}
+                    onChange={(e) => setNewExtra((p) => ({ ...p, type: e.target.value as ExtraFieldDef["type"] }))}
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  >
+                    <option value="text">Text</option>
+                    <option value="number">Number</option>
+                    <option value="email">Email</option>
+                    <option value="phone">Phone</option>
+                    <option value="date">Date</option>
+                    <option value="select">Dropdown</option>
+                    <option value="textarea">Long Text</option>
+                  </select>
+                </div>
+                <div>
+                  <span className="block text-[9px] font-bold uppercase text-slate-500 mb-0.5">
+                    {newExtra.type === "select" ? "Options (comma-separated)" : "Placeholder"}
+                  </span>
+                  <input
+                    type="text"
+                    value={newExtra.type === "select" ? newExtra.options : newExtra.placeholder}
+                    onChange={(e) =>
+                      setNewExtra((p) =>
+                        p.type === "select" ? { ...p, options: e.target.value } : { ...p, placeholder: e.target.value }
+                      )
+                    }
+                    placeholder={newExtra.type === "select" ? "Option A, Option B" : "Optional placeholder"}
+                    className="w-full rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={addExtraField}
+                  disabled={!newExtra.label.trim()}
+                  className="inline-flex items-center justify-center gap-1 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Field</span>
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newExtra.required}
+                  onChange={(e) => setNewExtra((p) => ({ ...p, required: e.target.checked }))}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                Required field
+              </label>
             </div>
           </div>
         ) : (
