@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Settings, Trash2, Check, Sparkles } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 import { useTenantConfig } from "@/context/TenantConfigContext";
+import EntityQuickForms from "./EntityQuickForms";
 import {
   type CustomFieldDef,
   type EntityKey,
@@ -197,7 +198,19 @@ export default function CustomFieldsSettingsTab() {
   const labelCls = "block text-xs font-semibold text-slate-700 dark:text-zinc-200 mb-1.5";
 
   return (
-    <div className="rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden">
+    <div className="space-y-4">
+      <EntityQuickForms
+        customFields={{
+          leads: fields.filter(f => f.entity === "leads"),
+          contacts: fields.filter(f => f.entity === "contacts"),
+          clients: fields.filter(f => f.entity === "clients"),
+        }}
+        leadStatuses={stageOptions}
+        initialEntity={entity}
+        onEntityChange={setEntity}
+      />
+
+      <div className="rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden">
       {/* Header */}
       <div className="flex items-start justify-between px-6 py-4 border-b border-slate-200 dark:border-zinc-800">
         <div>
@@ -629,6 +642,7 @@ export default function CustomFieldsSettingsTab() {
           Save
         </button>
       </div>
+    </div>
     </div>
   );
 }
